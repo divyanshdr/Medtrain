@@ -6,11 +6,43 @@
     <script>
       (function () {
         var p = window.location.pathname;
-        if (!p.endsWith('/')) {
-          p = p.replace(/index\.html$/i, '');
-          if (!p.endsWith('/')) p += '/';
+        if (/\/docs(\/|$)/i.test(p)) return;
+        var base = p.endsWith('/') ? p : p.replace(/\/index\.html$/i, '/') ;
+        if (!base.endsWith('/')) base += '/';
+        var suffix = window.location.search + window.location.hash;
+        function showHelp() {
+          function render() {
+            var root = document.getElementById('root');
+            if (!root) return;
+            root.innerHTML =
+              '<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:460px;margin:14vh auto;padding:28px;border-radius:20px;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,0.08);color:#1c1c1e;line-height:1.5">' +
+              '<h1 style="margin:0 0 10px;font-size:20px">MedDeck Offline — Almost Ready</h1>' +
+              '<p style="margin:0 0 14px;font-size:14px;color:#5c5c60">GitHub Pages is currently serving the raw source branch instead of the compiled <strong>docs/</strong> folder.</p>' +
+              '<ol style="margin:0;padding-left:18px;font-size:14px;color:#1c1c1e">' +
+              '<li>Make sure the <strong>docs/</strong> folder is pushed to your <strong>main</strong> branch.</li>' +
+              '<li>In GitHub, open <strong>Settings → Pages</strong> and set <strong>Branch: main</strong>, <strong>Folder: /docs</strong>.</li>' +
+              '</ol></div>';
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', render);
+          } else {
+            render();
+          }
         }
-        window.location.replace(p + 'docs/' + window.location.search + window.location.hash);
+        function tryTarget(folder, fallback) {
+          fetch(base + folder + '/index.html', { method: 'HEAD', cache: 'no-store' })
+            .then(function (res) {
+              if (res.ok) {
+                window.location.replace(base + folder + '/' + suffix);
+              } else {
+                fallback();
+              }
+            })
+            .catch(fallback);
+        }
+        tryTarget('docs', function () {
+          tryTarget('dist', showHelp);
+        });
       })();
     </script>
     <!--GH_PAGES_RAW_REDIRECT_END-->
