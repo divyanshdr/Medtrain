@@ -21,12 +21,13 @@ import {
 } from 'lucide-react';
 import type {
   ActiveSession,
+  EquationPresetId,
   FontSizePref,
   QuestionProgress,
   StoredQuestion,
 } from '../types';
 import { getUniqueWhyWrong, parseExplanationBlocks } from '../lib/textFormat';
-import { computeQuestionWeight } from '../lib/equation';
+import { computeQuestionWeight, EQUATION_PRESETS } from '../lib/equation';
 import { formatIntervalLabel, previewIntervalDays } from '../lib/srs';
 import {
   playCorrectSound,
@@ -56,6 +57,7 @@ interface MCQPlayerProps {
   allSubsections: string[];
   fontSize: FontSizePref;
   soundEnabled: boolean;
+  equationPreset?: EquationPresetId;
   imageVersion: number;
   onExit: () => void;
   onToggleSound: () => void;
@@ -136,6 +138,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   allSubsections,
   fontSize,
   soundEnabled,
+  equationPreset = 'balanced',
   imageVersion,
   onExit,
   onToggleSound,
@@ -186,7 +189,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
   const qId = session.questionIds[session.currentIndex];
   const question = questionsById.get(qId);
-  const progress = question ? progressMap.get(question.id) : undefined;
+  const progress = question ? progressMap.get(qId) : undefined;
 
   const isExam = session.mode === 'exam';
   const isEquation = session.mode === 'equation';
@@ -208,6 +211,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     let currentStreak = 0;
     let bestStreak = 0;
     const missedIds: string[] = [];
+    const missedIndices: number[] = [];
     const groupMap = new Map<string, { label: string; correct: number; answered: number; total: number }>();
 
     for (let idx = 0; idx < session.questionIds.length; idx++) {
@@ -218,7 +222,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         ? session.examAnswers[id]
         : isEquation
           ? equationSlotAnswers[idx]
-          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[id]);
+          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[q.key] ?? session.studyAnswers?.[id]);
 
       const groupLabel = q.subsection ? `${q.chapter} › ${q.subsection}` : q.chapter;
       const g = groupMap.get(groupLabel) ?? { label: groupLabel, correct: 0, answered: 0, total: 0 };
@@ -234,6 +238,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           if (currentStreak > bestStreak) bestStreak = currentStreak;
         } else {
           missedIds.push(id);
+          missedIndices.push(idx);
           currentStreak = 0;
         }
       } else {
@@ -256,6 +261,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
       answered,
       correct,
       missedIds,
+      missedIndices,
       accuracy,
       answeredAccuracy,
       efficiency,
@@ -319,7 +325,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     ? Boolean(session.examFlags[qId] ?? progress?.flagged)
     : Boolean(progress?.flagged);
   const eliminatedForQ = eliminatedMap[qId] ?? [];
-  const equationInfo = isEquation ? computeQuestionWeight(progress) : null;
+  const activeEquation = EQUATION_PRESETS[equationPreset] ?? EQUATION_PRESETS.balanced;
+  const equationInfo = isEquation ? computeQuestionWeight(progress, equationPreset) : null;
 
   const optionEntries = useMemo(() => {
     if (!question) return [];
@@ -327,11 +334,11 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     if (session.shuffleOptions && entries.length > 1) {
       return deterministicShuffle(
         entries,
-        `${session.id}::${question.id}::${isEquation ? session.currentIndex : 0}`
+        `${session.id}::${qId}::${isEquation ? session.currentIndex : 0}`
       );
     }
     return entries;
-  }, [question, session.id, session.shuffleOptions, session.currentIndex, isEquation]);
+  }, [question, qId, session.id, session.shuffleOptions, session.currentIndex, isEquation]);
 
   const explanationBlocks = useMemo(
     () => parseExplanationBlocks(question?.explanation),
@@ -355,13 +362,13 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     if (isExam) {
       if (!examSubmitted) {
         playTapSound(soundEnabled);
-        onAnswerExam(question.id, optKey);
+        onAnswerExam(qId, optKey);
       }
       return;
     }
     if (!selectedOption) {
       const isCorrect = optKey === question.correct_answer;
-      setAnswerFeedback({ qId: question.id, option: optKey, isCorrect, nonce: Date.now() });
+      setAnswerFeedback({ qId, option: optKey, isCorrect, nonce: Date.now() });
       if (isCorrect) playCorrectSound(soundEnabled);
       else playWrongSound(soundEnabled);
 
@@ -373,20 +380,23 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         const nextStreak = isCorrect ? prevStreak + 1 : 0;
 
         const gap = onRequeueEquation?.(qId, nextWrong, isCorrect, nextStreak) ?? null;
+        const target = activeEquation.targetStreak;
         if (!isCorrect) {
           setEquationBanner(
-            gap ? `Boosted · returns randomly in ~${gap} Qs` : 'Boosted · high priority'
+            gap ? `Boosted · returns in ~${gap} Qs` : 'Boosted · high priority'
           );
-        } else if (nextStreak >= 2) {
-          setEquationBanner('Balanced · 2+ right in a row (shown less often)');
-        } else if (nextWrong > 0) {
+        } else if (nextStreak >= target) {
+          setEquationBanner(
+            `Locked · ${nextStreak} right in a row (${activeEquation.name})`
+          );
+        } else if (nextWrong > 0 || target >= 3) {
           setEquationBanner(
             gap
-              ? `1/2 right · 1 more to balance (back in ~${gap} Qs)`
-              : '1/2 right · 1 more to balance'
+              ? `${nextStreak}/${target} right · returns in ~${gap} Qs`
+              : `${nextStreak}/${target} right · ${target - nextStreak} more to lock`
           );
         } else {
-          setEquationBanner('1/2 right · steady');
+          setEquationBanner(`${nextStreak}/${target} right · steady`);
         }
       }
       onAnswerStudy(question, optKey);
@@ -461,14 +471,23 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     }
   };
 
-  // Keyboard shortcuts (A–F, 1–6, arrows, Space/Enter next, F flag, E explain, N note, R retry)
+  // Keyboard shortcuts (A–F, 1–6, arrows, Space/Enter next, F flag, E explain, N note, R retry, Escape close overlays)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[aria-label="Image viewer"]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'escape') {
+        if (subEditorOpen) setSubEditorOpen(false);
+        else if (folderEditorOpen) setFolderEditorOpen(false);
+        else if (showNavigator) setShowNavigator(false);
+        else if (showSummary) setShowSummary(false);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return;
       if (!question || showNavigator || showSummary) return;
 
-      const key = e.key.toLowerCase();
       if (key === 'arrowright' && session.currentIndex < session.questionIds.length - 1) {
         handleNavigate(session.currentIndex + 1);
       } else if (key === 'arrowleft' && session.currentIndex > 0) {
@@ -484,7 +503,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         handleToggleFlagWithSound();
       } else if (key === 'n') {
         setNoteOpen((v) => !v);
-      } else if (key === 'r' && !isExam && selectedOption) {
+      } else if (key === 'r' && !isExam && !isEquation && selectedOption) {
         onResetQuestion(question);
       } else if (key === 'e' && !isExam) {
         setForceShowExplanation((v) => !v);
@@ -506,15 +525,19 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [
     question,
+    qId,
     optionEntries,
     session.currentIndex,
     session.questionIds.length,
     isExam,
+    isEquation,
     examSubmitted,
     isRevealed,
     selectedOption,
     showNavigator,
     showSummary,
+    subEditorOpen,
+    folderEditorOpen,
     soundEnabled,
   ]);
 
@@ -583,7 +606,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         ? session.examAnswers[id]
         : isEquation
           ? equationSlotAnswers[idx]
-          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[id]);
+          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[q.key] ?? session.studyAnswers?.[id]);
       if (ans) {
         answered++;
         if (ans === q.correct_answer) {
@@ -681,7 +704,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               ) : isEquation ? (
                 session.multiDeckNames?.[question.deckId]
                   ? `${session.multiDeckNames[question.deckId]} · ${question.chapter}`
-                  : `${question.chapter}`
+                  : question.subsection
+                    ? `${question.chapter} › ${question.subsection}`
+                    : question.chapter
               ) : question.subsection ? (
                 `${question.chapter} › ${question.subsection}`
               ) : (
@@ -744,7 +769,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pt-6"
       >
         <div
-          key={`${question.id}-${session.currentIndex}`}
+          key={`${qId}-${session.currentIndex}`}
           className="grid gap-5 lg:grid-cols-12 lg:items-start animate-question-in"
         >
           {/* Left Column: Question Stem + Images + Options */}
@@ -973,7 +998,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 const isAnimatedPick =
                   !isExam &&
                   answerFeedback &&
-                  answerFeedback.qId === question.id &&
+                  answerFeedback.qId === qId &&
                   answerFeedback.option === key;
                 const feedbackAnimClass = isAnimatedPick
                   ? answerFeedback.isCorrect
@@ -1071,7 +1096,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                         className={`mr-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all ${
                           isEliminated
                             ? 'bg-[#007AFF]/12 text-[#007AFF] opacity-100 dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
-                            : 'text-[#AEAEB2] opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[#767680]/10 hover:text-[#5C5C60] dark:hover:text-[#F5F5F7]'
+                            : 'text-[#AEAEB2] opacity-60 sm:opacity-45 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[#767680]/10 hover:text-[#5C5C60] dark:hover:text-[#F5F5F7]'
                         }`}
                       >
                         <Strikethrough className="h-4 w-4" />
@@ -1126,7 +1151,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => setForceShowExplanation(true)}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-black/5 bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border-white/10"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   Reveal Explanation
@@ -1135,7 +1160,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setNoteOpen((v) => !v)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-black/5 bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border-white/10"
               >
                 <StickyNote className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#409CFF]" />
                 {progress?.note ? 'Edit Note' : 'Add Note'}
@@ -1151,7 +1176,11 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 <textarea
                   value={noteDraft}
                   onChange={(e) => setNoteDraft(e.target.value)}
-                  onBlur={() => onSaveNote(question, noteDraft)}
+                  onBlur={() => {
+                    if (noteDraft !== (progress?.note ?? '')) {
+                      onSaveNote(question, noteDraft);
+                    }
+                  }}
                   rows={3}
                   placeholder="Write a mnemonic, key takeaway, or reminder…"
                   className="mt-2 w-full rounded-xl bg-[#F2F2F7] px-3.5 py-2.5 text-sm text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
@@ -1418,59 +1447,83 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               </div>
             </div>
 
-            <div className="grid auto-rows-min content-start grid-cols-5 gap-2 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:grid-cols-8">
-              {session.questionIds.map((id, idx) => {
-                const p = progressMap.get(id);
-                const q = questionsById.get(id);
-                const ans = isExam
-                  ? session.examAnswers[id]
-                  : isEquation
-                    ? equationSlotAnswers[idx]
-                    : p?.selectedOption;
-                const corr = isExam || isEquation
-                  ? ans !== undefined && q?.correct_answer === ans
-                  : p?.isCorrect;
-                const flag = isExam
-                  ? Boolean(session.examFlags[id] ?? p?.flagged)
-                  : Boolean(p?.flagged);
+            {(() => {
+              const tiles = session.questionIds
+                .map((id, idx) => {
+                  const p = progressMap.get(id);
+                  const q = questionsById.get(id);
+                  const ans = isExam
+                    ? session.examAnswers[id]
+                    : isEquation
+                      ? equationSlotAnswers[idx]
+                      : p?.selectedOption;
+                  const corr = isExam || isEquation
+                    ? ans !== undefined && q?.correct_answer === ans
+                    : p?.isCorrect;
+                  const flag = isExam
+                    ? Boolean(session.examFlags[id] ?? p?.flagged)
+                    : Boolean(p?.flagged);
 
-                if (navFilter === 'unanswered' && ans) return null;
-                if (navFilter === 'incorrect' && (!ans || corr || (isExam && !examSubmitted)))
-                  return null;
-                if (navFilter === 'flagged' && !flag) return null;
+                  if (navFilter === 'unanswered' && ans) return null;
+                  if (navFilter === 'incorrect' && (!ans || corr || (isExam && !examSubmitted)))
+                    return null;
+                  if (navFilter === 'flagged' && !flag) return null;
 
-                let tileClass = 'bg-white text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
-                if (isExam && !examSubmitted && ans) {
-                  tileClass = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
-                } else if (ans && corr) {
-                  tileClass =
-                    'bg-[#34C759]/20 text-[#1E8E3E] dark:bg-[#30D158]/22 dark:text-[#30D158]';
-                } else if (ans && !corr) {
-                  tileClass =
-                    'bg-[#FF3B30]/18 text-[#D93025] dark:bg-[#FF453A]/22 dark:text-[#FF453A]';
-                }
+                  let tileClass = 'bg-white text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
+                  if (isExam && !examSubmitted && ans) {
+                    tileClass = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
+                  } else if (ans && corr) {
+                    tileClass =
+                      'bg-[#34C759]/20 text-[#1E8E3E] dark:bg-[#30D158]/22 dark:text-[#30D158]';
+                  } else if (ans && !corr) {
+                    tileClass =
+                      'bg-[#FF3B30]/18 text-[#D93025] dark:bg-[#FF453A]/22 dark:text-[#FF453A]';
+                  }
 
-                const isCurrent = idx === session.currentIndex;
+                  const isCurrent = idx === session.currentIndex;
+                  return (
+                    <button
+                      key={`${id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        handleNavigate(idx);
+                        setShowNavigator(false);
+                      }}
+                      className={`relative flex h-11 items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-transform active:scale-95 ${tileClass} ${
+                        isCurrent ? 'ring-2 ring-[#007AFF] dark:ring-[#0A84FF]' : ''
+                      }`}
+                    >
+                      {idx + 1}
+                      {flag && (
+                        <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#FF9500]" />
+                      )}
+                    </button>
+                  );
+                })
+                .filter(Boolean);
+
+              if (tiles.length === 0) {
+                const emptyCopy =
+                  navFilter === 'unanswered'
+                    ? 'Every question in this session has been answered.'
+                    : navFilter === 'incorrect'
+                      ? isExam && !examSubmitted
+                        ? 'Finish and submit the exam to inspect incorrect answers.'
+                        : 'No missed questions in this session yet.'
+                      : 'No flagged questions in this session yet.';
                 return (
-                  <button
-                    key={`${id}-${idx}`}
-                    type="button"
-                    onClick={() => {
-                      handleNavigate(idx);
-                      setShowNavigator(false);
-                    }}
-                    className={`relative flex h-11 items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-transform active:scale-95 ${tileClass} ${
-                      isCurrent ? 'ring-2 ring-[#007AFF] dark:ring-[#0A84FF]' : ''
-                    }`}
-                  >
-                    {idx + 1}
-                    {flag && (
-                      <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#FF9500]" />
-                    )}
-                  </button>
+                  <div className="px-5 py-12 text-center text-sm text-[#636366] dark:text-[#AEAEB2]">
+                    {emptyCopy}
+                  </div>
                 );
-              })}
-            </div>
+              }
+
+              return (
+                <div className="grid auto-rows-min content-start grid-cols-5 gap-2 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:grid-cols-8">
+                  {tiles}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1485,7 +1538,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Session results"
-            className="relative max-h-[90dvh] w-full max-w-md overflow-hidden overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            className="relative max-h-[90dvh] w-full max-w-md overflow-x-hidden overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
             onClick={(e) => e.stopPropagation()}
           >
             {summaryStats.accuracy >= 70 && (
@@ -1631,7 +1684,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const firstMissedIdx = session.questionIds.indexOf(summaryStats.missedIds[0]);
+                    const firstMissedIdx = summaryStats.missedIndices[0] ?? -1;
                     setShowSummary(false);
                     if (firstMissedIdx >= 0) handleNavigate(firstMissedIdx);
                     setNavFilter('incorrect');

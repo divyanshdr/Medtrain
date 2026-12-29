@@ -48,10 +48,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
   }, [isOpen, mode, targetDeck?.id]);
 
-  if (!isOpen) return null;
-
   const isBusy =
     progress !== null && progress.stage !== 'done' && progress.stage !== 'error';
+
+  React.useEffect(() => {
+    if (!isOpen || isBusy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isBusy, onClose]);
+
+  if (!isOpen) return null;
 
   const handleFiles = async (files: FileList | File[]) => {
     if (!files || files.length === 0) return;

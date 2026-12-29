@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
@@ -13,15 +13,23 @@ import {
   Layers,
   Pencil,
   Play,
-  Plus,
   Repeat,
   Search,
   Shuffle,
   Target,
   X,
 } from 'lucide-react';
-import type { DeckMeta, QuestionProgress, StoredQuestion } from '../types';
+import type {
+  DeckMeta,
+  EquationPresetId,
+  QuestionProgress,
+  StoredQuestion,
+  UserProfile,
+} from '../types';
+import { EQUATION_PRESET_LIST, EQUATION_PRESETS } from '../lib/equation';
+import { SUBJECT_TAG_NAMES } from '../lib/readiness';
 import { isDueForReview } from '../lib/srs';
+import { BrandLogo } from './MedicalBrand';
 import { PWAInstallButton } from './IconsAndBadges';
 
 interface LibraryViewProps {
@@ -30,10 +38,10 @@ interface LibraryViewProps {
   questions: StoredQuestion[];
   allBankQuestions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
+  profile: UserProfile;
+  onChangeEquationPreset: (preset: EquationPresetId) => void;
   dailyGoal: number;
   streak: { current: number; best: number; todayCount: number };
-  shuffleOptionsPref: boolean;
-  onToggleShuffleOptions: () => void;
   onSelectDeck: (deckId: string) => void;
   onRenameDeck: (deckId: string, name: string, subject: string) => Promise<void>;
   onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
@@ -42,24 +50,10 @@ interface LibraryViewProps {
   ) => void;
   onStartFlashcards: (title: string, questionIds: string[]) => void;
   onStartMultiEquation: (deckIds: string[], opts?: { imagesOnly?: boolean }) => void;
-  onStartDeckImages: (deckId: string) => void;
   onOpenDeckChapter: (deckId: string, chapter: string) => void;
   onOpenBankQuestion: (deckId: string, questionId: string) => void;
   onGoToChapters: () => void;
 }
-
-const SUBJECT_PRESETS = [
-  'Medicine',
-  'Surgery',
-  'Pediatrics',
-  'OBGYN',
-  'Pathology',
-  'Pharmacology',
-  'Anatomy',
-  'Physiology',
-  'Microbiology',
-  'Psychiatry',
-];
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   decks,
@@ -67,17 +61,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   questions,
   allBankQuestions,
   progressMap,
+  profile,
+  onChangeEquationPreset,
   dailyGoal,
   streak,
-  shuffleOptionsPref,
-  onToggleShuffleOptions,
   onSelectDeck,
   onRenameDeck,
   onOpenImport,
   onStartQuickSession,
   onStartFlashcards,
   onStartMultiEquation,
-  onStartDeckImages,
   onOpenDeckChapter,
   onOpenBankQuestion,
   onGoToChapters,
@@ -91,6 +84,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [showEquationPicker, setShowEquationPicker] = useState(false);
   const [pickedBankIds, setPickedBankIds] = useState<string[]>([]);
   const [equationImagesOnly, setEquationImagesOnly] = useState(false);
+
+  useEffect(() => {
+    if (!showEquationPicker && !editingDeck) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingDeck) setEditingDeck(null);
+        else if (showEquationPicker) setShowEquationPicker(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showEquationPicker, editingDeck]);
 
   const deckNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -215,6 +220,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const todaySolved = Math.max(stats.todayAnswered, streak.todayCount);
   const goalPct = Math.min(100, Math.round((todaySolved / Math.max(1, dailyGoal)) * 100));
 
+  const activeEquation =
+    EQUATION_PRESETS[profile.equationPreset] ?? EQUATION_PRESETS.balanced;
+
   const lastQ = activeDeck?.lastQuestionId
     ? questions.find((q) => q.id === activeDeck.lastQuestionId)
     : undefined;
@@ -282,9 +290,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="absolute h-28 w-44 translate-x-3 translate-y-2 rotate-6 rounded-[22px] bg-gradient-to-br from-[#E5E5EA] to-[#F2F2F7] ring-1 ring-black/5 transition-transform duration-300 group-hover:rotate-8 dark:from-[#2C2C2E] dark:to-[#1C1C1E] dark:ring-white/10" />
                 <div className="relative flex h-28 w-44 flex-col justify-between rounded-[22px] bg-white p-4 shadow-[0_14px_30px_-14px_rgba(15,23,42,0.22)] ring-1 ring-black/6 transition-transform duration-300 group-hover:-translate-y-1 dark:bg-[#2C2C2E] dark:ring-white/12">
                   <div className="flex items-center justify-between">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white dark:bg-[#0A84FF]">
-                      <Layers className="h-4 w-4" />
-                    </span>
+                    <BrandLogo size={32} />
                     <span className="text-[11px] font-semibold text-[#5C5C60] dark:text-[#AEAEB2]">
                       JSON + IMG
                     </span>
@@ -421,200 +427,162 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </div>
 
-      {/* Primary Active Deck Bento */}
-      <div className="grid gap-5 lg:grid-cols-12 lg:items-stretch">
-        <section className="ios-card flex min-w-0 flex-col justify-between p-5 sm:p-6 lg:col-span-8">
-          <div>
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
-                  {activeDeck.subject ? `${activeDeck.subject} · ` : ''}
-                  {activeDeck.chapterCount} chapters · {activeDeck.questionCount.toLocaleString()} Qs
-                </p>
-                <div className="mt-1 flex items-center gap-2">
-                  <h1 className="truncate text-2xl font-bold tracking-tight text-[#1C1C1E] sm:text-3xl dark:text-[#F5F5F7]">
-                    {activeDeck.name}
-                  </h1>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingDeck(activeDeck);
-                      setDraftName(activeDeck.name);
-                      setDraftSubject(activeDeck.subject ?? '');
-                    }}
-                    aria-label="Rename or categorize bank"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#8E8E93] hover:bg-[#767680]/12 hover:text-[#1C1C1E] dark:hover:text-white"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-              <ProgressRing value={completionPct} />
-            </div>
-
-            <div className="mt-5 grid grid-cols-3 gap-3 border-t ios-separator pt-4 sm:gap-4">
-              <div className="min-w-0">
-                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
-                  {stats.answered.toLocaleString()}
-                </p>
-                <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Answered</p>
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
-                  {stats.answered > 0 ? `${accuracy}%` : '—'}
-                </p>
-                <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Accuracy</p>
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
-                  {(activeDeck.matchedImageCount ?? activeDeck.imageCount).toLocaleString()}
-                </p>
-                <p className="truncate text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
-                  {activeDeck.referencedImageCount > 0
-                    ? `of ${activeDeck.referencedImageCount.toLocaleString()} imgs`
-                    : 'Images'}
-                </p>
-              </div>
-            </div>
-
-            {/* Today's Goal & Study Streak */}
-            <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#767680]/6 px-3.5 py-2.5 dark:bg-[#2C2C2E]/70">
-              <Target className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                    Today&apos;s goal
-                  </span>
-                  <span className="inline-flex items-center gap-2 font-semibold text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
-                    <span>
-                      {todaySolved} / {dailyGoal}
-                    </span>
-                    {streak.current > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-[#B25E09] dark:text-[#FF9F0A]">
-                        <Flame className="h-3.5 w-3.5 fill-current" />
-                        {streak.current}d streak
-                      </span>
-                    )}
-                  </span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E5E5EA] dark:bg-[#3A3A3C]">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      goalPct >= 100
-                        ? 'bg-[#1E8E3E] dark:bg-[#30D158]'
-                        : 'bg-[#007AFF] dark:bg-[#0A84FF]'
-                    }`}
-                    style={{ width: `${goalPct}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => onStartQuickSession('continue')}
-              className="inline-flex min-h-[48px] max-w-full flex-1 items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(0,122,255,0.5)] transition-all hover:bg-[#0062CC] active:scale-[0.98] sm:flex-initial dark:bg-[#0A84FF]"
-            >
-              <Play className="h-4 w-4 shrink-0 fill-current" />
-              <span className="truncate max-w-[220px]">
-                {lastQ ? `Resume ${lastQ.chapter}` : 'Start Practicing'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onGoToChapters}
-              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
-            >
-              Browse Chapters
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        </section>
-
-        {/* Secondary Action Card */}
-        <section className="ios-card flex min-w-0 flex-col justify-between p-5 sm:p-6 lg:col-span-4">
-          <div>
-            <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-              {missingImages > 0 ? 'Missing Image Figures' : 'Expand Your Library'}
+      {/* Primary Active Deck Card */}
+      <section className="ios-card p-5 sm:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-medium text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+              {activeDeck.subject ? `${activeDeck.subject} · ` : ''}
+              {activeDeck.chapterCount} chapters · {activeDeck.questionCount.toLocaleString()} Qs
             </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
-              {missingImages > 0
-                ? `${missingImages.toLocaleString()} referenced figures aren't saved yet. Attach your images ZIP or folder anytime to show them offline.`
-                : 'Merge extra chapter JSONs into this bank or load a brand-new compiled ZIP bundle.'}
-            </p>
-          </div>
-          <div className="mt-5 flex flex-col gap-2.5">
-            {missingImages > 0 && (
+            <div className="mt-1 flex items-center gap-2">
+              <h1 className="truncate text-2xl font-bold tracking-tight text-[#1C1C1E] sm:text-3xl dark:text-[#F5F5F7]">
+                {activeDeck.name}
+              </h1>
               <button
                 type="button"
-                onClick={() => onOpenImport('attach_images')}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#007AFF]/10 px-4 text-sm font-semibold text-[#007AFF] transition-colors hover:bg-[#007AFF]/15 whitespace-nowrap dark:bg-[#0A84FF]/16 dark:text-[#409CFF]"
+                onClick={() => {
+                  setEditingDeck(activeDeck);
+                  setDraftName(activeDeck.name);
+                  setDraftSubject(activeDeck.subject ?? '');
+                }}
+                aria-label="Rename or categorize bank"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#8E8E93] hover:bg-[#767680]/12 hover:text-[#1C1C1E] dark:hover:text-white"
               >
-                <ImagePlus className="h-4 w-4 shrink-0" />
-                <span className="truncate">Attach Images ZIP / Folder</span>
+                <Pencil className="h-3.5 w-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onOpenImport('merge')}
-              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#007AFF]/10 px-4 text-sm font-semibold text-[#007AFF] transition-colors hover:bg-[#007AFF]/15 whitespace-nowrap dark:bg-[#0A84FF]/16 dark:text-[#409CFF]"
-            >
-              <Layers className="h-4 w-4 shrink-0" />
-              <span className="truncate">Add / Merge More MCQs</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenImport('bundle')}
-              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
-            >
-              <Plus className="h-4 w-4 shrink-0" />
-              <span className="truncate">Load New Bank</span>
-            </button>
-          </div>
-        </section>
-      </div>
-
-      {/* Equation Mode (Whole-Bank / Multi-Bank Adaptive Random) */}
-      <section className="ios-card p-4 sm:p-5">
-        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#007AFF] to-[#5856D6] text-white shadow-sm">
-              <Shuffle className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[15px] font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-                Equation Mode · Balanced Random
-              </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
-                {decks.length > 1
-                  ? `${decks.reduce((acc, d) => acc + d.questionCount, 0).toLocaleString()} Qs across ${decks.length} banks — missed items return more until 2 right in a row`
-                  : `All ${questions.length.toLocaleString()} Qs randomly in one go — missed questions appear more until you get 2 right in a row`}
-              </p>
             </div>
           </div>
+          <ProgressRing value={completionPct} />
+        </div>
+
+        <div className="mt-5 grid grid-cols-3 gap-3 border-t ios-separator pt-4 sm:gap-4">
+          <div className="min-w-0">
+            <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
+              {stats.answered.toLocaleString()}
+            </p>
+            <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Answered</p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
+              {stats.answered > 0 ? `${accuracy}%` : '—'}
+            </p>
+            <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Accuracy</p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
+              {(activeDeck.matchedImageCount ?? activeDeck.imageCount).toLocaleString()}
+            </p>
+            <p className="truncate text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
+              {activeDeck.referencedImageCount > 0
+                ? `of ${activeDeck.referencedImageCount.toLocaleString()} imgs`
+                : 'Images'}
+            </p>
+          </div>
+        </div>
+
+        {/* Today's Goal & Study Streak */}
+        <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#767680]/6 px-3.5 py-2.5 dark:bg-[#2C2C2E]/70">
+          <Target className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                Today&apos;s goal
+              </span>
+              <span className="inline-flex items-center gap-2 font-semibold text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+                <span>
+                  {todaySolved} / {dailyGoal}
+                </span>
+                {streak.current > 0 && (
+                  <span className="inline-flex items-center gap-0.5 text-[#B25E09] dark:text-[#FF9F0A]">
+                    <Flame className="h-3.5 w-3.5 fill-current" />
+                    {streak.current}d
+                  </span>
+                )}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E5E5EA] dark:bg-[#3A3A3C]">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  goalPct >= 100
+                    ? 'bg-[#1E8E3E] dark:bg-[#30D158]'
+                    : 'bg-[#007AFF] dark:bg-[#0A84FF]'
+                }`}
+                style={{ width: `${goalPct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onStartQuickSession('continue')}
+            className="inline-flex min-h-[48px] max-w-full flex-1 items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(0,122,255,0.5)] transition-all hover:bg-[#0062CC] active:scale-[0.98] sm:flex-initial dark:bg-[#0A84FF]"
+          >
+            <Play className="h-4 w-4 shrink-0 fill-current" />
+            <span className="truncate max-w-[220px]">
+              {lastQ ? `Resume ${lastQ.chapter}` : 'Start Practicing'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onGoToChapters}
+            className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+          >
+            Chapters
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          {missingImages > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenImport('attach_images')}
+              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#34C759]/12 px-4 text-sm font-semibold text-[#1E8E3E] transition-colors hover:bg-[#34C759]/18 whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
+            >
+              <ImagePlus className="h-4 w-4 shrink-0" />
+              <span>Attach {missingImages.toLocaleString()} Imgs</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Equation Mode (Decluttered Card with Preset Selector) */}
+      <section className="ios-card flex flex-col gap-3.5 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#007AFF] to-[#5856D6] text-white shadow-sm">
+            <Shuffle className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[15px] font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Equation Mode · {activeEquation.name}
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+              {activeEquation.formulaSummary} · {activeEquation.description}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            aria-label="Select adaptive equation preset"
+            value={profile.equationPreset}
+            onChange={(e) => onChangeEquationPreset(e.target.value as EquationPresetId)}
+            className="min-h-[40px] rounded-xl bg-[#767680]/12 px-3 text-xs font-semibold text-[#1C1C1E] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+          >
+            {EQUATION_PRESET_LIST.map((eq) => (
+              <option key={eq.id} value={eq.id}>
+                {eq.name}
+              </option>
+            ))}
+          </select>
 
           {decks.length > 1 ? (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleShuffleOptions}
-                aria-pressed={shuffleOptionsPref}
-                title="Shuffle answer choices (A–E) on each question repeat"
-                className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  shuffleOptionsPref
-                    ? 'bg-[#34C759]/15 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]'
-                    : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
-                }`}
-              >
-                Shuffle A–E: {shuffleOptionsPref ? 'On' : 'Off'}
-              </button>
+            <>
               <button
                 type="button"
                 disabled={decks.reduce((acc, d) => acc + d.questionCount, 0) === 0}
                 onClick={() => onStartMultiEquation(decks.map((d) => d.id))}
-                className="min-h-[42px] rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
+                className="min-h-[40px] rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
               >
                 All Banks ({decks.reduce((acc, d) => acc + d.questionCount, 0).toLocaleString()})
               </button>
@@ -622,7 +590,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 type="button"
                 disabled={questions.length === 0}
                 onClick={() => onStartQuickSession('equation')}
-                className="min-h-[42px] rounded-xl bg-[#767680]/12 px-3.5 text-xs font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/18 whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+                className="min-h-[40px] rounded-xl bg-[#767680]/12 px-3.5 text-xs font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/18 whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
               >
                 This Bank ({questions.length.toLocaleString()})
               </button>
@@ -633,47 +601,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     setPickedBankIds(decks.map((d) => d.id));
                     setShowEquationPicker(true);
                   }}
-                  className="min-h-[42px] rounded-xl bg-[#767680]/12 px-3 text-xs font-semibold text-[#007AFF] transition-colors hover:bg-[#767680]/18 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#409CFF]"
+                  className="min-h-[40px] rounded-xl bg-[#767680]/12 px-3 text-xs font-semibold text-[#007AFF] transition-colors hover:bg-[#767680]/18 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#409CFF]"
                 >
                   Pick
                 </button>
               )}
-            </div>
+            </>
           ) : (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleShuffleOptions}
-                aria-pressed={shuffleOptionsPref}
-                title="Shuffle answer choices (A–E) on each question repeat"
-                className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  shuffleOptionsPref
-                    ? 'bg-[#34C759]/15 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]'
-                    : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
-                }`}
-              >
-                Shuffle A–E: {shuffleOptionsPref ? 'On' : 'Off'}
-              </button>
-              {stats.withImages > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onStartMultiEquation([activeDeck.id], { imagesOnly: true })}
-                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#34C759]/14 px-3.5 text-xs font-semibold text-[#1E8E3E] transition-colors hover:bg-[#34C759]/22 whitespace-nowrap tabular-nums dark:bg-[#30D158]/16 dark:text-[#30D158]"
-                >
-                  <ImageIcon className="h-3.5 w-3.5" />
-                  <span>Images ({stats.withImages})</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={questions.length === 0}
-                onClick={() => onStartQuickSession('equation')}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap shrink-0 disabled:opacity-45 dark:bg-[#0A84FF]"
-              >
-                <span>Start</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={questions.length === 0}
+              onClick={() => onStartQuickSession('equation')}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap shrink-0 disabled:opacity-45 dark:bg-[#0A84FF]"
+            >
+              <span>Start</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
           )}
         </div>
       </section>
@@ -744,7 +687,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 );
               })}
             </div>
-            <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-sm font-medium text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]">
+            <div
+              onClick={() => setEquationImagesOnly((v) => !v)}
+              className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-sm font-medium text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+            >
               <span className="inline-flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-[#1E8E3E] dark:text-[#30D158]" />
                 Images-only questions
@@ -752,8 +698,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 role="switch"
+                aria-label="Images-only questions"
                 aria-checked={equationImagesOnly}
-                onClick={() => setEquationImagesOnly((v) => !v)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEquationImagesOnly((v) => !v);
+                }}
                 className={`relative inline-flex h-[28px] w-[48px] shrink-0 items-center rounded-full transition-colors ${
                   equationImagesOnly ? 'bg-[#34C759] dark:bg-[#30D158]' : 'bg-[#767680]/30 dark:bg-[#3A3A3C]'
                 }`}
@@ -764,7 +714,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }`}
                 />
               </button>
-            </label>
+            </div>
             <button
               type="button"
               disabled={pickedBankIds.length === 0}
@@ -945,19 +895,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {((deck.matchedImageCount ?? deck.imageCount) > 0 ||
-                      deck.referencedImageCount > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => onStartDeckImages(deck.id)}
-                        aria-label={`Practice image questions from ${deck.name}`}
-                        title="Image-based questions only"
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#34C759]/12 px-2.5 text-xs font-semibold text-[#1E8E3E] transition-all hover:bg-[#34C759]/20 active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
-                      >
-                        <ImageIcon className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Images</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -1040,13 +977,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   placeholder="e.g., Surgery, Medicine, OBGYN"
                   className="mt-1.5 min-h-[44px] w-full rounded-xl bg-white px-3.5 text-sm text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
                 />
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {SUBJECT_PRESETS.map((sub) => (
+                <div className="mt-2.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {SUBJECT_TAG_NAMES.map((sub) => (
                     <button
                       key={sub}
                       type="button"
                       onClick={() => setDraftSubject(sub)}
-                      className={`min-h-[32px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                      className={`min-h-[30px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
                         draftSubject === sub
                           ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
                           : 'bg-white text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
@@ -1103,6 +1040,7 @@ const QuickActionCard: React.FC<{
 );
 
 const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
+  const gradId = useId().replace(/:/g, '');
   const size = 58;
   const stroke = 5.5;
   const r = (size - stroke) / 2;
@@ -1113,7 +1051,7 @@ const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
     <div className="relative h-[58px] w-[58px] shrink-0" aria-label={`${value}% complete`}>
       <svg className="h-full w-full -rotate-90" viewBox={`0 0 ${size} ${size}`}>
         <defs>
-          <linearGradient id="meddeck-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id={`meddeck-ring-${gradId}`} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#0A84FF" />
             <stop offset="100%" stopColor="#38BDF8" />
           </linearGradient>
@@ -1132,7 +1070,7 @@ const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="url(#meddeck-ring)"
+          stroke={`url(#meddeck-ring-${gradId})`}
           strokeWidth={stroke}
           strokeDasharray={c}
           strokeDashoffset={offset}

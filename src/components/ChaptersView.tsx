@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -16,6 +16,7 @@ import type {
   SessionMode,
   StoredQuestion,
 } from '../types';
+import { SUBJECT_TAG_NAMES } from '../lib/readiness';
 
 interface ChaptersViewProps {
   deck: DeckMeta | null;
@@ -46,19 +47,6 @@ interface ChaptersViewProps {
 
 type ChapterSort = 'order' | 'name' | 'remaining' | 'weakest' | 'size';
 type ChapterFilter = 'all' | 'in_progress' | 'unstarted' | 'completed' | 'weak';
-
-const SUBJECT_PRESETS = [
-  'Medicine',
-  'Surgery',
-  'Pediatrics',
-  'OBGYN',
-  'Pathology',
-  'Pharmacology',
-  'Anatomy',
-  'Physiology',
-  'Microbiology',
-  'Psychiatry',
-];
 
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
   deck,
@@ -161,6 +149,20 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [decks]);
+
+  useEffect(() => {
+    setExpandedChapter(null);
+    setOrganizingChapter(null);
+  }, [deck?.id]);
+
+  useEffect(() => {
+    if (
+      subjectTag !== 'all' &&
+      !allSubjectTags.some((t) => t.toLowerCase() === subjectTag.toLowerCase())
+    ) {
+      setSubjectTag('all');
+    }
+  }, [allSubjectTags, subjectTag]);
 
   const otherBankChapters = useMemo(() => {
     if (subjectTag === 'all') return [];
@@ -321,8 +323,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </button>
       </div>
 
-      {/* Search + Sort */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+      {/* Search, Subject Filter + Sort */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8E8E93]" />
           <input
@@ -344,6 +346,22 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           )}
         </div>
 
+        {allSubjectTags.length > 0 && (
+          <select
+            aria-label="Filter by subject tag"
+            value={subjectTag}
+            onChange={(e) => setSubjectTag(e.target.value)}
+            className="min-h-[44px] rounded-xl bg-[#767680]/12 px-3.5 text-xs font-semibold text-[#1C1C1E] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+          >
+            <option value="all">All Subjects</option>
+            {allSubjectTags.map((tag) => (
+              <option key={tag} value={tag}>
+                {tag}
+              </option>
+            ))}
+          </select>
+        )}
+
         <select
           aria-label="Sort chapters"
           value={sortBy}
@@ -357,37 +375,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           <option value="name">Sort: Name (A–Z)</option>
         </select>
       </div>
-
-      {/* Subject Tag Filter Bar */}
-      {allSubjectTags.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          <button
-            type="button"
-            onClick={() => setSubjectTag('all')}
-            className={`min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-              subjectTag === 'all'
-                ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
-                : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
-            }`}
-          >
-            All Subjects
-          </button>
-          {allSubjectTags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => setSubjectTag(subjectTag === tag ? 'all' : tag)}
-              className={`min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                subjectTag === tag
-                  ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
-                  : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
-              }`}
-            >
-              {tag}
-            </button>
-          ))}
-        </div>
-      )}
 
       {/* Segmented Filter */}
       <div className="flex gap-1 overflow-x-auto no-scrollbar rounded-[12px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
@@ -416,14 +403,15 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
       </div>
 
       {/* Inset Grouped Chapter + Subsection List */}
-      <div className="ios-card overflow-hidden">
-        {filtered.length === 0 && otherBankChapters.length === 0 ? (
-          <div className="px-6 py-12 text-center text-sm text-[#636366] dark:text-[#AEAEB2]">
-            {subjectTag !== 'all'
-              ? `No chapters tagged "${subjectTag}" yet. Tap the folder icon on any chapter to assign it.`
-              : 'No chapters match your current filter.'}
-          </div>
-        ) : (
+      {(filtered.length > 0 || otherBankChapters.length === 0) && (
+        <div className="ios-card overflow-hidden">
+          {filtered.length === 0 ? (
+            <div className="px-6 py-12 text-center text-sm text-[#636366] dark:text-[#AEAEB2]">
+              {subjectTag !== 'all'
+                ? `No chapters tagged "${subjectTag}" yet. Tap the folder icon on any chapter to assign it.`
+                : 'No chapters match your current filter.'}
+            </div>
+          ) : (
           filtered.map((ch, idx) => {
             const pct = ch.total > 0 ? Math.round((ch.answered / ch.total) * 100) : 0;
             const hasSubs = ch.subsectionList.length > 0;
@@ -546,7 +534,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             );
           })
         )}
-      </div>
+        </div>
+      )}
 
       {/* Chapters from other saved banks matching the selected Subject Tag */}
       {otherBankChapters.length > 0 && (
@@ -645,6 +634,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
       {organizingChapter && (
         <SubsectionOrganizerSheet
+          key={`${deck.id}-${organizingChapter}`}
           chapter={organizingChapter}
           currentSubject={deck?.chapterSubjects?.[organizingChapter] ?? deck?.subject ?? ''}
           allSubjectTags={allSubjectTags}
@@ -708,8 +698,16 @@ const SubsectionOrganizerSheet: React.FC<SubsectionOrganizerSheetProps> = ({
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const subjectOptions = useMemo(
-    () => Array.from(new Set([...allSubjectTags, ...SUBJECT_PRESETS])),
+    () => Array.from(new Set([...SUBJECT_TAG_NAMES, ...allSubjectTags])),
     [allSubjectTags]
   );
 
@@ -788,8 +786,8 @@ const SubsectionOrganizerSheet: React.FC<SubsectionOrganizerSheetProps> = ({
                 Save Tag
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {subjectOptions.slice(0, 10).map((sub) => (
+            <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+              {subjectOptions.map((sub) => (
                 <button
                   key={sub}
                   type="button"
@@ -986,6 +984,14 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [selectedSubs, setSelectedSubs] = useState<string[]>([]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const matchingCount = useMemo(() => {
     const chSet = selected.length > 0 ? new Set(selected) : null;

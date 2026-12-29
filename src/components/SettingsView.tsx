@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
-  FileArchive,
   HardDrive,
   ImagePlus,
   Layers,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Shuffle,
@@ -13,17 +13,20 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { DeckMeta, FontSizePref, ThemePref } from '../types';
+import type { DeckMeta, FontSizePref, ThemePref, UserProfile } from '../types';
 import { formatBytes, getStorageEstimate } from '../lib/db';
 import {
-  exportCompiledZip,
   exportProgressBackup,
   importProgressBackup,
 } from '../lib/importer';
+import { EQUATION_PRESETS } from '../lib/equation';
+import { EXAM_TARGETS } from '../lib/readiness';
+import { MedicalAvatar } from './MedicalBrand';
 import { PWAInstallButton } from './IconsAndBadges';
 
 interface SettingsViewProps {
   activeDeck: DeckMeta | null;
+  profile: UserProfile;
   theme: ThemePref;
   fontSize: FontSizePref;
   dailyGoal: number;
@@ -34,6 +37,7 @@ interface SettingsViewProps {
   checkingUpdate: boolean;
   updateAvailable: boolean;
   lastCheckedAt: number | null;
+  onEditProfile: () => void;
   onChangeTheme: (t: ThemePref) => void;
   onChangeFontSize: (f: FontSizePref) => void;
   onChangeDailyGoal: (g: number) => void;
@@ -50,6 +54,7 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   activeDeck,
+  profile,
   theme,
   fontSize,
   dailyGoal,
@@ -60,6 +65,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   checkingUpdate,
   updateAvailable,
   lastCheckedAt,
+  onEditProfile,
   onChangeTheme,
   onChangeFontSize,
   onChangeDailyGoal,
@@ -74,13 +80,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToast,
 }) => {
   const [storage, setStorage] = useState<{ usageBytes: number; quotaBytes: number } | null>(null);
-  const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<'reset' | 'delete' | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     getStorageEstimate().then(setStorage).catch(() => {});
   }, [activeDeck?.id, activeDeck?.imageCount]);
+
+  useEffect(() => {
+    if (!confirmAction) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmAction(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmAction]);
 
   const handleExportProgress = async () => {
     if (!activeDeck) return;
@@ -100,19 +114,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onToast(`Restored ${count} progress entries.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invalid backup file.');
-    }
-  };
-
-  const handleExportZip = async () => {
-    if (!activeDeck) return;
-    try {
-      setBusyMessage('Preparing ZIP…');
-      await exportCompiledZip(activeDeck, (msg) => setBusyMessage(msg));
-      onToast('Compiled ZIP exported.');
-    } catch {
-      onToast('Could not export compiled ZIP.');
-    } finally {
-      setBusyMessage(null);
     }
   };
 
@@ -149,6 +150,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Display, study goals, app updates, and offline bank management.
         </p>
       </div>
+
+      {/* Profile, Exam Target & Equation */}
+      <section>
+        <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+          Aspirant Profile
+        </p>
+        <div className="ios-card flex items-center justify-between gap-3 p-4">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <MedicalAvatar avatarId={profile.avatarId} size="md" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                {profile.name.trim() || 'Doctor'}
+              </p>
+              <p className="truncate text-xs text-[#636366] dark:text-[#AEAEB2]">
+                {EXAM_TARGETS[profile.examTarget].label} ·{' '}
+                {EQUATION_PRESETS[profile.equationPreset].name}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onEditProfile}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#007AFF]/10 px-3.5 text-xs font-semibold text-[#007AFF] hover:bg-[#007AFF]/16 whitespace-nowrap shrink-0 dark:bg-[#0A84FF]/16 dark:text-[#409CFF]"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit Profile
+          </button>
+        </div>
+      </section>
 
       {/* Appearance & Study Goal */}
       <section>
@@ -427,13 +457,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               label="Attach or update images"
               sublabel={`${(activeDeck.matchedImageCount ?? activeDeck.imageCount).toLocaleString()} of ${activeDeck.referencedImageCount.toLocaleString()} figures matched`}
               onClick={() => onOpenImport('attach_images')}
-            />
-            <SettingsRow
-              icon={<FileArchive className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />}
-              label={busyMessage ?? 'Export compiled ZIP bundle'}
-              sublabel="JSON + all saved images for another device"
-              onClick={handleExportZip}
-              disabled={Boolean(busyMessage)}
             />
             <SettingsRow
               icon={<Download className="h-4 w-4 text-[#1E8E3E] dark:text-[#30D158]" />}

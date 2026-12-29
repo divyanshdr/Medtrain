@@ -132,6 +132,7 @@ export const FlashcardPlayer: React.FC<FlashcardPlayerProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.key === 'Escape') {
@@ -322,7 +323,9 @@ export const FlashcardPlayer: React.FC<FlashcardPlayerProps> = ({
                   handleFlip();
                 }}
                 className={`flip-face ios-card flex flex-col justify-between p-5 sm:p-7 cursor-pointer ${
-                  flipped ? 'pointer-events-none absolute inset-0' : 'relative min-h-[380px] sm:min-h-[430px]'
+                  flipped
+                    ? 'pointer-events-none absolute inset-0 overflow-hidden'
+                    : 'relative min-h-[380px] sm:min-h-[430px]'
                 }`}
               >
                 <div className="space-y-4">
@@ -367,7 +370,9 @@ export const FlashcardPlayer: React.FC<FlashcardPlayerProps> = ({
                   handleFlip();
                 }}
                 className={`flip-face flip-face-back ios-card flex flex-col justify-between p-5 sm:p-7 cursor-pointer ${
-                  flipped ? 'relative min-h-[380px] sm:min-h-[430px]' : 'pointer-events-none absolute inset-0'
+                  flipped
+                    ? 'relative min-h-[380px] sm:min-h-[430px]'
+                    : 'pointer-events-none absolute inset-0 overflow-hidden'
                 }`}
               >
                 <div className="space-y-4">

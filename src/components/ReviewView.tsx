@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   Bookmark,
   CalendarDays,
@@ -26,16 +26,29 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { DeckMeta, ExamRecord, QuestionProgress, StoredQuestion } from '../types';
+import type {
+  DeckMeta,
+  ExamRecord,
+  ExamTarget,
+  QuestionProgress,
+  StoredQuestion,
+  UserProfile,
+} from '../types';
 import { exportStudySheetMarkdown } from '../lib/importer';
+import { computeExamReadiness, EXAM_TARGET_LIST } from '../lib/readiness';
 import { toLocalDateKey } from '../lib/srs';
 import { BOOKMARK_FOLDER_PRESETS } from '../hooks/usePWA';
 
 interface ReviewViewProps {
   deck: DeckMeta | null;
+  decks?: DeckMeta[];
   questions: StoredQuestion[];
+  allBankQuestions?: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
+  allProgressByKey?: Map<string, QuestionProgress>;
   examHistory: ExamRecord[];
+  profile: UserProfile;
+  onChangeExamTarget: (exam: ExamTarget) => void;
   dailyActivity: Record<string, number>;
   dailyGoal: number;
   streak: { current: number; best: number; todayCount: number };
@@ -64,9 +77,14 @@ interface TrendPoint {
 
 export const ReviewView: React.FC<ReviewViewProps> = ({
   deck,
+  decks,
   questions,
+  allBankQuestions,
   progressMap,
+  allProgressByKey,
   examHistory,
+  profile,
+  onChangeExamTarget,
   dailyActivity,
   dailyGoal,
   streak,
@@ -93,6 +111,13 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [selectedFolder, setSelectedFolder] = useState<string>('__all__');
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [newFolderDraft, setNewFolderDraft] = useState('');
+  const chartGradId = useId().replace(/:/g, '');
+
+  useEffect(() => {
+    setChapterFilter('all');
+    setShowAllChapters(false);
+    setMode((prev) => (prev === 'search' && !query.trim() ? 'insights' : prev));
+  }, [deck?.id]);
 
   const chapters = useMemo(() => {
     const set = new Set<string>();
@@ -527,7 +552,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedFolder('__all__')}
-                className={`min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                className={`min-h-[38px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
                   effectiveSelectedFolder === '__all__'
                     ? 'bg-[#FF9500] text-white dark:bg-[#FF9F0A] dark:text-black'
                     : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
@@ -538,7 +563,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedFolder('__unfiled__')}
-                className={`min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                className={`min-h-[38px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
                   effectiveSelectedFolder === '__unfiled__'
                     ? 'bg-[#FF9500] text-white dark:bg-[#FF9F0A] dark:text-black'
                     : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
@@ -554,7 +579,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedFolder(active ? '__all__' : folder)}
-                      className={`min-h-[34px] shrink-0 px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
+                      className={`min-h-[38px] shrink-0 px-3 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums ${
                         active
                           ? 'rounded-l-xl bg-[#FF9500] text-white dark:bg-[#FF9F0A] dark:text-black'
                           : 'rounded-xl bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
@@ -571,7 +596,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                           onDeleteBookmarkFolder(folder);
                           setSelectedFolder('__all__');
                         }}
-                        className="flex h-[34px] w-8 items-center justify-center rounded-r-xl bg-[#E08200] text-white hover:bg-[#C77200] dark:bg-[#E08A00] dark:text-black"
+                        className="flex h-[38px] w-9 items-center justify-center rounded-r-xl bg-[#E08200] text-white hover:bg-[#C77200] dark:bg-[#E08A00] dark:text-black"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -748,6 +773,130 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
         </div>
       ) : (
         <div className="space-y-5">
+          {/* Exam-Calibrated Readiness Card */}
+          {(() => {
+            const readiness = computeExamReadiness(
+              profile.examTarget,
+              questions,
+              progressMap,
+              examHistory,
+              streak.current,
+              {
+                decks,
+                allBankQuestions,
+                allProgressByKey,
+              }
+            );
+            const activeSubjects = readiness.subjectBreakdown.filter((s) => s.total > 0);
+            const previewSubjects =
+              activeSubjects.length > 0
+                ? activeSubjects.slice(0, 6)
+                : readiness.subjectBreakdown.slice(0, 6);
+            return (
+              <section className="ios-card p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#007AFF] dark:text-[#409CFF]">
+                      {readiness.exam.fullName}
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-2.5">
+                      <h2 className="text-2xl font-bold tracking-tight text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                        {readiness.answeredCount > 0
+                          ? `${readiness.score}% Ready`
+                          : 'Baseline Ready'}
+                      </h2>
+                      <span className="text-xs font-semibold text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+                        · {readiness.tierLabel}
+                        {readiness.answeredCount > 0
+                          ? ` · Est. ${readiness.projectedScore} ${readiness.exam.scoreUnit}`
+                          : ` (Target ${readiness.exam.targetAccuracy}%+)`}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#636366] dark:text-[#AEAEB2]">
+                      {readiness.nextAction}
+                    </p>
+                  </div>
+
+                  <select
+                    aria-label="Target exam blueprint"
+                    value={profile.examTarget}
+                    onChange={(e) => onChangeExamTarget(e.target.value as ExamTarget)}
+                    className="min-h-[38px] shrink-0 rounded-xl bg-[#767680]/12 px-3 text-xs font-semibold text-[#1C1C1E] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+                  >
+                    {EXAM_TARGET_LIST.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.label} ({ex.totalExamQuestions} Qs)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid gap-3 border-t ios-separator pt-3.5 sm:grid-cols-3">
+                  {readiness.pillars.map((pillar) => (
+                    <div key={pillar.label} className="min-w-0">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                          {pillar.label}
+                        </span>
+                        <span className="shrink-0 font-bold text-[#007AFF] tabular-nums dark:text-[#409CFF]">
+                          {pillar.score}%
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E5E5EA] dark:bg-[#3A3A3C]">
+                        <div
+                          className="h-full rounded-full bg-[#007AFF] transition-all duration-300 dark:bg-[#0A84FF]"
+                          style={{ width: `${Math.max(3, pillar.score)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1 truncate text-[11px] text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                        {pillar.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {previewSubjects.length > 0 && (
+                  <div className="border-t ios-separator pt-3">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#5C5C60] dark:text-[#AEAEB2]">
+                      <span>{readiness.exam.label} Subject Weightage Balance</span>
+                      <span className="tabular-nums">
+                        {readiness.coveredWeightPct}% syllabus active
+                      </span>
+                    </div>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {previewSubjects.map((row) => (
+                        <div
+                          key={row.subject}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-[#767680]/6 px-3 py-2 text-xs dark:bg-[#2C2C2E]/70"
+                        >
+                          <span className="truncate font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                            {row.subject}{' '}
+                            <span className="text-[11px] text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+                              · {row.expectedQuestions}Q ({row.examWeightPct}%)
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 font-bold tabular-nums ${
+                              row.answered === 0
+                                ? 'text-[#8E8E93]'
+                                : row.accuracyPct >= readiness.exam.targetAccuracy
+                                  ? 'text-[#1E8E3E] dark:text-[#30D158]'
+                                  : row.accuracyPct >= readiness.exam.passLine
+                                    ? 'text-[#007AFF] dark:text-[#409CFF]'
+                                    : 'text-[#D93025] dark:text-[#FF453A]'
+                            }`}
+                          >
+                            {row.answered > 0 ? `${row.accuracyPct}%` : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
+
           {/* Summary Metrics */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <MetricCard label="Answered" value={summary.answered.toLocaleString()} />
@@ -862,7 +1011,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                       margin={{ top: 10, right: 12, left: -16, bottom: 0 }}
                     >
                       <defs>
-                        <linearGradient id="meddeckAccFill" x1="0" y1="0" x2="0" y2="1">
+                        <linearGradient id={`meddeckAccFill-${chartGradId}`} x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#007AFF" stopOpacity={0.28} />
                           <stop offset="95%" stopColor="#007AFF" stopOpacity={0.02} />
                         </linearGradient>
@@ -898,7 +1047,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                           name="Accuracy"
                           stroke="#007AFF"
                           strokeWidth={2.5}
-                          fill="url(#meddeckAccFill)"
+                          fill={`url(#meddeckAccFill-${chartGradId})`}
                           dot={{ r: 3.5, fill: '#007AFF', strokeWidth: 0 }}
                           activeDot={{ r: 6, fill: '#007AFF', stroke: '#fff', strokeWidth: 2 }}
                         />
@@ -1221,7 +1370,7 @@ const DailyActivityHeatmap: React.FC<{
       </div>
 
       <div className="overflow-x-auto no-scrollbar pb-1">
-        <div className="inline-grid grid-flow-col auto-cols-max gap-1.5 min-w-full sm:min-w-0">
+        <div className="inline-grid w-max grid-flow-col auto-cols-max gap-1.5">
           {weeks.map((week, wIdx) => (
             <div key={wIdx} className="grid grid-rows-7 gap-1.5">
               {week.map((cell) => (

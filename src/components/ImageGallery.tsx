@@ -301,22 +301,37 @@ const ImageLightbox: React.FC<LightboxProps> = ({ images, index, onChangeIndex, 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === '+' || e.key === '=') setScale((s) => Math.min(MAX_SCALE, Number((s + 0.5).toFixed(2))));
-      if (e.key === '-') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setScale((s) => Math.min(MAX_SCALE, Number((s + 0.5).toFixed(2))));
+      } else if (e.key === '-') {
+        e.preventDefault();
         setScale((s) => {
           const next = Math.max(MIN_SCALE, Number((s - 0.5).toFixed(2)));
           if (next === 1) setOffset({ x: 0, y: 0 });
           return next;
         });
-      }
-      if (e.key === '0') resetZoom();
-      if (e.key === 'ArrowRight' && images.length > 1) onChangeIndex((index + 1) % images.length);
-      if (e.key === 'ArrowLeft' && images.length > 1)
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetZoom();
+      } else if (e.key === 'ArrowRight' && images.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        onChangeIndex((index + 1) % images.length);
+      } else if (e.key === 'ArrowLeft' && images.length > 1) {
+        e.preventDefault();
+        e.stopPropagation();
         onChangeIndex((index - 1 + images.length) % images.length);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [index, images.length, onChangeIndex, onClose]);
 
   const clampScale = (val: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(val.toFixed(2))));

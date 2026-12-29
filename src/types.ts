@@ -145,6 +145,38 @@ export interface ImportResult {
   mergedIntoExisting?: boolean;
 }
 
-export type TabKey = 'library' | 'chapters' | 'review' | 'settings';
+export type TabKey = 'home' | 'library' | 'chapters' | 'review' | 'settings';
 export type ThemePref = 'system' | 'light' | 'dark';
 export type FontSizePref = 'compact' | 'default' | 'large';
+
+export type ExamTarget = 'FMGE' | 'NEET_PG' | 'INICET';
+
+export type EquationPresetId =
+  | 'balanced'
+  | 'blitz'
+  | 'rapid_clear'
+  | 'mastery_lock'
+  | 'srs_mix';
+
+export type MedicalAvatarId =
+  | 'rookie'
+  | 'night_owl'
+  | 'surgeon'
+  | 'cardiologist'
+  | 'neurologist'
+  | 'radiologist'
+  | 'ortho'
+  | 'pathologist'
+  | 'psychiatrist'
+  | 'anesthetist'
+  | 'resident'
+  | 'pediatrician';
+
+export interface UserProfile {
+  name: string;
+  avatarId: MedicalAvatarId;
+  examTarget: ExamTarget;
+  equationPreset: EquationPresetId;
+  onboarded: boolean;
+}
+

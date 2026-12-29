@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download, PlusSquare, RefreshCw, Share, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
 
@@ -13,6 +13,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useEffect(() => {
+    if (!showIOSGuide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIOSGuide(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showIOSGuide]);
 
   if (isInstalled) return null;
 
@@ -133,7 +142,7 @@ export const UpdateBanner: React.FC<{
     <div
       role="status"
       aria-live="polite"
-      className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-[#1C1C1E] px-4 py-3 text-white shadow-2xl animate-pop-in md:bottom-6 dark:bg-[#2C2C2E] dark:ring-1 dark:ring-white/15"
+      className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[45] mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-[#1C1C1E] px-4 py-3 text-white shadow-2xl animate-pop-in md:bottom-6 dark:bg-[#2C2C2E] dark:ring-1 dark:ring-white/15"
     >
       <div className="min-w-0 flex-1">
         <p className="text-xs font-semibold">New update ready</p>

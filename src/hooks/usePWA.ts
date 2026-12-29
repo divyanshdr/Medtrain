@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
-import type { FontSizePref, ThemePref } from '../types';
+import type {
+  EquationPresetId,
+  ExamTarget,
+  FontSizePref,
+  MedicalAvatarId,
+  ThemePref,
+  UserProfile,
+} from '../types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -284,7 +291,12 @@ export function useTheme() {
     } catch {
       // ignore storage access issues
     }
-    return 'light';
+    return 'system';
+  });
+
+  const [systemDark, setSystemDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
   useEffect(() => {
@@ -295,6 +307,7 @@ export function useTheme() {
     }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
+      setSystemDark(mq.matches);
       const isDark = theme === 'dark' || (theme === 'system' && mq.matches);
       document.documentElement.classList.toggle('dark', isDark);
       const meta = document.querySelector('meta[name="theme-color"]');
@@ -307,7 +320,15 @@ export function useTheme() {
     return () => mq.removeEventListener('change', apply);
   }, [theme]);
 
-  return { theme, setTheme };
+  const isDark = theme === 'dark' || (theme === 'system' && systemDark);
+  const toggleDark = useCallback(() => {
+    setTheme((prev) => {
+      const currentlyDark = prev === 'dark' || (prev === 'system' && systemDark);
+      return currentlyDark ? 'light' : 'dark';
+    });
+  }, [systemDark]);
+
+  return { theme, setTheme, isDark, toggleDark };
 }
 
 export function useFontSize() {
@@ -451,4 +472,84 @@ export function useShuffleOptionsPref() {
 
   return { shuffleOptionsPref, setShuffleOptionsPref };
 }
+
+const USER_PROFILE_KEY = 'meddeck-user-profile';
+
+const VALID_EXAMS = new Set<ExamTarget>(['FMGE', 'NEET_PG', 'INICET']);
+const VALID_EQUATIONS = new Set<EquationPresetId>([
+  'balanced',
+  'blitz',
+  'rapid_clear',
+  'mastery_lock',
+  'srs_mix',
+]);
+const VALID_AVATARS = new Set<MedicalAvatarId>([
+  'rookie',
+  'night_owl',
+  'surgeon',
+  'cardiologist',
+  'neurologist',
+  'radiologist',
+  'ortho',
+  'pathologist',
+  'psychiatrist',
+  'anesthetist',
+  'resident',
+  'pediatrician',
+]);
+
+export const DEFAULT_USER_PROFILE: UserProfile = {
+  name: '',
+  avatarId: 'surgeon',
+  examTarget: 'NEET_PG',
+  equationPreset: 'balanced',
+  onboarded: false,
+};
+
+export function useUserProfile() {
+  const [profile, setProfile] = useState<UserProfile>(() => {
+    try {
+      const raw = localStorage.getItem(USER_PROFILE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<UserProfile>;
+        return {
+          name: typeof parsed.name === 'string' ? parsed.name.slice(0, 48) : '',
+          avatarId: VALID_AVATARS.has(parsed.avatarId as MedicalAvatarId)
+            ? (parsed.avatarId as MedicalAvatarId)
+            : 'surgeon',
+          examTarget: VALID_EXAMS.has(parsed.examTarget as ExamTarget)
+            ? (parsed.examTarget as ExamTarget)
+            : 'NEET_PG',
+          equationPreset: VALID_EQUATIONS.has(parsed.equationPreset as EquationPresetId)
+            ? (parsed.equationPreset as EquationPresetId)
+            : 'balanced',
+          onboarded: Boolean(parsed.onboarded),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_USER_PROFILE;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(profile));
+    } catch {
+      // ignore
+    }
+  }, [profile]);
+
+  const updateProfile = useCallback((patch: Partial<UserProfile>) => {
+    setProfile((prev) => ({
+      ...prev,
+      ...patch,
+      name:
+        patch.name !== undefined ? patch.name.slice(0, 48) : prev.name,
+    }));
+  }, []);
+
+  return { profile, setProfile, updateProfile };
+}
+
 
