@@ -9,13 +9,16 @@
     --bg-elevated: #ffffff;
     --bg-muted: #e5e5ea;
     --text-primary: #1c1c1e;
-    --text-secondary: #636366;
+    --text-secondary: #5c5c60;
     --text-tertiary: #8e8e93;
     --separator: rgba(60, 60, 67, 0.12);
-    --glass-bg: rgba(242, 242, 247, 0.82);
-    --glass-surface: rgba(255, 255, 255, 0.82);
+    --glass-bg: rgba(246, 246, 251, 0.78);
+    --glass-dock: rgba(255, 255, 255, 0.76);
+    --glass-surface: rgba(255, 255, 255, 0.84);
+    --card-border: rgba(255, 255, 255, 0.8);
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
     --accent: #007aff;
-    --accent-hover: #0066d6;
+    --accent-hover: #0062cc;
     --success: #1e8e3e;
     --success-bg: rgba(52, 199, 89, 0.12);
     --danger: #d93025;
@@ -25,16 +28,19 @@
   }
 
   .dark {
-    --bg-canvas: #000000;
-    --bg-surface: #1c1c1e;
+    --bg-canvas: #050507;
+    --bg-surface: rgba(28, 28, 30, 0.92);
     --bg-elevated: #2c2c2e;
     --bg-muted: #3a3a3c;
     --text-primary: #f5f5f7;
     --text-secondary: #aeaeb2;
     --text-tertiary: #8e8e93;
-    --separator: rgba(255, 255, 255, 0.12);
-    --glass-bg: rgba(0, 0, 0, 0.78);
-    --glass-surface: rgba(28, 28, 30, 0.82);
+    --separator: rgba(255, 255, 255, 0.11);
+    --glass-bg: rgba(12, 12, 15, 0.76);
+    --glass-dock: rgba(28, 28, 32, 0.76);
+    --glass-surface: rgba(28, 28, 30, 0.84);
+    --card-border: rgba(255, 255, 255, 0.09);
+    --card-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 10px 30px -16px rgba(0, 0, 0, 0.8);
     --accent: #0a84ff;
     --accent-hover: #409cff;
     --success: #30d158;
@@ -51,12 +57,14 @@
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
     text-size-adjust: 100%;
+    overflow-x: clip;
   }
 
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow-x: clip;
+    min-height: 100dvh;
   }
 
   button,
@@ -73,27 +81,60 @@
   }
 }
 
+/* Subtle fixed ambient refractive backdrop that gives frosted glass real depth without layout overflow */
+.ios-ambient-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(62% 48% at 12% 0%, rgba(0, 122, 255, 0.09) 0%, rgba(0, 122, 255, 0) 70%),
+    radial-gradient(50% 42% at 92% 8%, rgba(56, 189, 248, 0.08) 0%, rgba(56, 189, 248, 0) 68%),
+    radial-gradient(55% 45% at 50% 100%, rgba(148, 163, 184, 0.09) 0%, rgba(148, 163, 184, 0) 70%);
+}
+
+.dark .ios-ambient-bg {
+  background:
+    radial-gradient(60% 45% at 15% 0%, rgba(10, 132, 255, 0.16) 0%, rgba(10, 132, 255, 0) 70%),
+    radial-gradient(48% 40% at 88% 12%, rgba(48, 209, 88, 0.06) 0%, rgba(48, 209, 88, 0) 65%),
+    radial-gradient(65% 45% at 50% 100%, rgba(10, 132, 255, 0.07) 0%, rgba(10, 132, 255, 0) 70%);
+}
+
 .ios-glass {
   background-color: var(--glass-bg);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(190%) blur(24px);
+  -webkit-backdrop-filter: saturate(190%) blur(24px);
+}
+
+.ios-glass-dock {
+  background-color: var(--glass-dock);
+  backdrop-filter: saturate(200%) blur(26px);
+  -webkit-backdrop-filter: saturate(200%) blur(26px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 10px 30px -10px rgba(15, 23, 42, 0.18),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(60, 60, 67, 0.1);
+}
+
+.dark .ios-glass-dock {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 36px -12px rgba(0, 0, 0, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .ios-glass-surface {
   background-color: var(--glass-surface);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(22px);
+  -webkit-backdrop-filter: saturate(180%) blur(22px);
 }
 
 .ios-card {
   background-color: var(--bg-surface);
-  border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-
-.dark .ios-card {
-  box-shadow: none;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  border: 1px solid var(--card-border);
+  box-shadow: var(--card-shadow);
 }
 
 .ios-separator {
@@ -121,12 +162,19 @@
   scrollbar-width: none;
 }
 
+.wrap-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 @keyframes sheetSlideUp {
   from {
-    transform: translateY(100%);
+    transform: translateY(28px);
+    opacity: 0;
   }
   to {
     transform: translateY(0);
+    opacity: 1;
   }
 }
 
@@ -136,6 +184,17 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes questionEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -158,6 +217,10 @@
   animation: fadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.animate-question-in {
+  animation: questionEnter 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .animate-pop-in {
   animation: popIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -165,6 +228,7 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
   .animate-fade-in,
+  .animate-question-in,
   .animate-pop-in {
     animation: none;
   }

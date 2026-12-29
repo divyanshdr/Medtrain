@@ -84,7 +84,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={mode === 'attach_images' ? 'Attach images' : 'Load question bank'}
-        className="w-full max-w-lg rounded-t-[28px] bg-[#F2F2F7] p-5 pb-8 shadow-2xl sm:rounded-[24px] sm:p-6 animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+        className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] bg-[#F2F2F7] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] sm:p-6 animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />

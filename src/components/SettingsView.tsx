@@ -167,15 +167,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </p>
         <div className="ios-card overflow-hidden">
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b ios-separator">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]">
                 <HardDrive className="h-4 w-4" />
               </span>
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
                   Device storage used
                 </p>
-                <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
                   {storage
                     ? `${formatBytes(storage.usageBytes)} used of ${formatBytes(storage.quotaBytes)}`
                     : 'Saved locally in IndexedDB'}
@@ -267,7 +267,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div
             role="alertdialog"
             aria-modal="true"
-            className="w-full max-w-sm rounded-[24px] bg-white p-5 shadow-2xl animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            className="w-full max-w-sm rounded-[24px] bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">

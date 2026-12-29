@@ -44,7 +44,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             onClick={() => setShowIOSGuide(false)}
           >
             <div
-              className="w-full max-w-sm rounded-t-[28px] bg-white p-6 pb-8 shadow-2xl sm:rounded-[24px] sm:pb-6 animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+              className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] sm:pb-6 animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />

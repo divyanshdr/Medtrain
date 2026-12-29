@@ -243,7 +243,7 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
         role="dialog"
         aria-modal="true"
         aria-label="Custom practice session"
-        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-t-[28px] bg-[#F2F2F7] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-[28px] bg-[#F2F2F7] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 px-5 pt-3 pb-4 border-b ios-separator">

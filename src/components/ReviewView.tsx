@@ -128,12 +128,12 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       </div>
 
       {/* Segmented tabs */}
-      <div className="grid grid-cols-3 rounded-[11px] bg-[#767680]/12 p-[3px] sm:max-w-sm dark:bg-[#2C2C2E]">
+      <div className="grid grid-cols-3 rounded-[12px] bg-[#767680]/12 p-[3px] sm:max-w-md dark:bg-[#2C2C2E]">
         {(
           [
             ['insights', 'Stats'],
-            ['flagged', `Flagged (${summary.flaggedIds.length})`],
-            ['noted', `Notes (${summary.notedIds.length})`],
+            ['flagged', `Flagged · ${summary.flaggedIds.length}`],
+            ['noted', `Notes · ${summary.notedIds.length}`],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -143,10 +143,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               setQuery('');
               setMode(k);
             }}
-            className={`min-h-[38px] rounded-[8px] px-2 text-xs font-semibold transition-all tabular-nums whitespace-nowrap ${
+            className={`min-h-[38px] min-w-0 truncate rounded-[9px] px-2 text-xs font-semibold transition-all tabular-nums ${
               mode === k
                 ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
-                : 'text-[#636366] dark:text-[#AEAEB2]'
+                : 'text-[#5C5C60] dark:text-[#AEAEB2]'
             }`}
           >
             {label}

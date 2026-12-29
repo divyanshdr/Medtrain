@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Clock,
   FileArchive,
+  FolderOpen,
   Image as ImageIcon,
   ImagePlus,
   Layers,
@@ -35,7 +36,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onStartQuickSession,
   onGoToChapters,
 }) => {
-  // Compute real stats for active deck
   let answered = 0;
   let correct = 0;
   let incorrect = 0;
@@ -64,63 +64,93 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   if (!activeDeck) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:py-16">
+      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-16">
         <div className="grid gap-8 lg:grid-cols-12 lg:items-center">
-          <div className="lg:col-span-7">
-            <h1 className="text-[clamp(2rem,4vw,3rem)] font-bold leading-[1.08] tracking-tight text-[#1C1C1E] [text-wrap:balance] dark:text-[#F5F5F7]">
+          <div className="min-w-0 lg:col-span-7">
+            <h1 className="text-[clamp(2rem,4.2vw,3.25rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[#1C1C1E] [text-wrap:balance] dark:text-[#F5F5F7]">
               Study compiled MCQ banks completely offline.
             </h1>
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-[#636366] dark:text-[#AEAEB2]">
-              Load a compiled ZIP containing your question bank JSON and images, or open a standalone JSON file. Everything saves locally on your device for instant practice across phone, tablet, and desktop.
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+              Import a compiled ZIP containing your question bank JSON and images, or drop an entire folder right onto this screen. Everything stays saved privately on your device across phone, tablet, and desktop.
             </p>
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => onOpenImport('bundle')}
-                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-6 text-sm font-semibold text-white transition-all hover:bg-[#0066D6] active:scale-[0.98] whitespace-nowrap dark:bg-[#0A84FF]"
+                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-6 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.98] whitespace-nowrap dark:bg-[#0A84FF] dark:hover:bg-[#409CFF]"
               >
                 <FileArchive className="h-4 w-4" />
                 <span>Import ZIP / JSON</span>
               </button>
               <PWAInstallButton />
             </div>
-          </div>
 
-          <div className="lg:col-span-5">
-            <div className="ios-card overflow-hidden">
-              <div className="border-b ios-separator px-5 py-4">
+            <div className="mt-8 grid gap-4 border-t ios-separator pt-6 sm:grid-cols-3">
+              <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-                  Supported Bundles
+                  Compiled ZIP
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+                  JSON paired with its images folder, unpacked locally.
                 </p>
               </div>
-              <ul className="divide-y divide-[var(--separator)] text-sm">
-                <li className="px-5 py-3.5">
-                  <p className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                    Compiled ZIP Archive
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#636366] dark:text-[#AEAEB2]">
-                    JSON file paired with its images folder, unpacked in one click.
-                  </p>
-                </li>
-                <li className="px-5 py-3.5">
-                  <p className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                    Folder or Multi-File Drop
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#636366] dark:text-[#AEAEB2]">
-                    Select a folder containing both your JSON and image files.
-                  </p>
-                </li>
-                <li className="px-5 py-3.5">
-                  <p className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                    JSON First, Images Later
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#636366] dark:text-[#AEAEB2]">
-                    Start practicing immediately and attach images whenever you want.
-                  </p>
-                </li>
-              </ul>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Folder Drop
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+                  Select or drag a folder to save every figure offline.
+                </p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Zero Internet
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+                  Progress, notes, and images persist in device storage.
+                </p>
+              </div>
             </div>
+          </div>
+
+          <div className="min-w-0 lg:col-span-5">
+            <button
+              type="button"
+              onClick={() => onOpenImport('bundle')}
+              className="ios-card group flex w-full flex-col items-center overflow-hidden p-6 text-center transition-all hover:shadow-lg active:scale-[0.99] sm:p-8"
+            >
+              {/* Clean layered iOS deck graphic */}
+              <div className="relative mb-6 flex h-36 w-full max-w-[240px] items-center justify-center">
+                <div className="absolute h-28 w-44 -translate-x-3 -translate-y-2.5 -rotate-6 rounded-[22px] bg-gradient-to-br from-[#007AFF]/20 to-[#38BDF8]/18 ring-1 ring-[#007AFF]/15 transition-transform duration-300 group-hover:-rotate-8 dark:from-[#0A84FF]/28 dark:to-[#38BDF8]/12" />
+                <div className="absolute h-28 w-44 translate-x-3 translate-y-2 rotate-6 rounded-[22px] bg-gradient-to-br from-[#E5E5EA] to-[#F2F2F7] ring-1 ring-black/5 transition-transform duration-300 group-hover:rotate-8 dark:from-[#2C2C2E] dark:to-[#1C1C1E] dark:ring-white/10" />
+                <div className="relative flex h-28 w-44 flex-col justify-between rounded-[22px] bg-white p-4 shadow-[0_14px_30px_-14px_rgba(15,23,42,0.22)] ring-1 ring-black/6 transition-transform duration-300 group-hover:-translate-y-1 dark:bg-[#2C2C2E] dark:ring-white/12">
+                  <div className="flex items-center justify-between">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white dark:bg-[#0A84FF]">
+                      <Layers className="h-4 w-4" />
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#5C5C60] dark:text-[#AEAEB2]">
+                      JSON + IMG
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 text-left">
+                    <div className="h-2 w-28 rounded-full bg-[#E5E5EA] dark:bg-[#48484A]" />
+                    <div className="h-2 w-20 rounded-full bg-[#007AFF]/35 dark:bg-[#0A84FF]/45" />
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                Tap or drop your bundle here
+              </p>
+              <p className="mt-1 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
+                Supports .zip, .json, and image folders
+              </p>
+              <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#007AFF]/10 px-3.5 py-1.5 text-xs font-semibold text-[#007AFF] transition-colors group-hover:bg-[#007AFF]/15 dark:bg-[#0A84FF]/18 dark:text-[#409CFF]">
+                <FolderOpen className="h-3.5 w-3.5" />
+                Choose files
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -131,14 +161,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
-      {/* Primary Active Deck Hero */}
+      {/* Primary Active Deck Bento */}
       <div className="grid gap-5 lg:grid-cols-12 lg:items-stretch">
-        <section className="ios-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-8">
+        <section className="ios-card flex min-w-0 flex-col justify-between p-5 sm:p-6 lg:col-span-8">
           <div>
             <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
-                  Active bank · {activeDeck.chapterCount} chapters · {activeDeck.questionCount.toLocaleString()} questions
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-medium text-[#5C5C60] dark:text-[#AEAEB2]">
+                  Active bank · {activeDeck.chapterCount} chapters · {activeDeck.questionCount.toLocaleString()} Qs
                 </p>
                 <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-[#1C1C1E] sm:text-3xl dark:text-[#F5F5F7]">
                   {activeDeck.name}
@@ -147,24 +177,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <ProgressRing value={completionPct} />
             </div>
 
-            <div className="mt-5 grid grid-cols-3 gap-4 border-t ios-separator pt-4">
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+            <div className="mt-5 grid grid-cols-3 gap-3 border-t ios-separator pt-4 sm:gap-4">
+              <div className="min-w-0">
+                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
                   {answered.toLocaleString()}
                 </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Answered</p>
+                <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Answered</p>
               </div>
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+              <div className="min-w-0">
+                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
                   {answered > 0 ? `${accuracy}%` : '—'}
                 </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Accuracy</p>
+                <p className="text-xs text-[#5C5C60] dark:text-[#AEAEB2]">Accuracy</p>
               </div>
-              <div>
-                <p className="text-2xl font-bold tracking-tight text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+              <div className="min-w-0">
+                <p className="truncate text-xl font-bold tracking-tight text-[#1C1C1E] tabular-nums sm:text-2xl dark:text-[#F5F5F7]">
                   {activeDeck.imageCount.toLocaleString()}
                 </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
+                <p className="truncate text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
                   {activeDeck.referencedImageCount > 0
                     ? `of ${activeDeck.referencedImageCount.toLocaleString()} imgs`
                     : 'Images'}
@@ -177,15 +207,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={() => onStartQuickSession('continue')}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#007AFF] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0066D6] active:scale-[0.98] sm:flex-initial whitespace-nowrap dark:bg-[#0A84FF]"
+              className="inline-flex min-h-[48px] max-w-full flex-1 items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(0,122,255,0.5)] transition-all hover:bg-[#0062CC] active:scale-[0.98] sm:flex-initial dark:bg-[#0A84FF]"
             >
-              <Play className="h-4 w-4 fill-current" />
-              <span>{lastQ ? `Resume ${lastQ.chapter}` : 'Start Practicing'}</span>
+              <Play className="h-4 w-4 shrink-0 fill-current" />
+              <span className="truncate max-w-[220px]">
+                {lastQ ? `Resume ${lastQ.chapter}` : 'Start Practicing'}
+              </span>
             </button>
             <button
               type="button"
               onClick={onGoToChapters}
-              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[#F2F2F7] px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#E5E5EA] whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+              className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
             >
               Browse Chapters
               <ChevronRight className="h-4 w-4" />
@@ -193,13 +225,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         </section>
 
-        {/* Secondary Action Card: Images or Load Bundle */}
-        <section className="ios-card flex flex-col justify-between p-5 sm:p-6 lg:col-span-4">
+        {/* Secondary Action Card */}
+        <section className="ios-card flex min-w-0 flex-col justify-between p-5 sm:p-6 lg:col-span-4">
           <div>
             <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
               {missingImages > 0 ? 'Missing Image Figures' : 'Add Another Bank'}
             </p>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#636366] dark:text-[#AEAEB2]">
+            <p className="mt-1.5 text-sm leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
               {missingImages > 0
                 ? `${missingImages.toLocaleString()} referenced figures aren't saved yet. Attach your images ZIP or folder anytime to show them offline.`
                 : 'Load another compiled ZIP or standalone JSON file to keep multiple subjects saved on this device.'}
@@ -210,19 +242,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenImport('attach_images')}
-                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#007AFF]/10 px-4 text-sm font-semibold text-[#007AFF] transition-colors hover:bg-[#007AFF]/15 whitespace-nowrap dark:bg-[#0A84FF]/15 dark:text-[#409CFF]"
+                className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#007AFF]/10 px-4 text-sm font-semibold text-[#007AFF] transition-colors hover:bg-[#007AFF]/15 whitespace-nowrap dark:bg-[#0A84FF]/16 dark:text-[#409CFF]"
               >
-                <ImagePlus className="h-4 w-4" />
-                Attach Images Folder / ZIP
+                <ImagePlus className="h-4 w-4 shrink-0" />
+                <span className="truncate">Attach Images ZIP / Folder</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => onOpenImport('bundle')}
-              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#F2F2F7] px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#E5E5EA] whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+              className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
             >
-              <Plus className="h-4 w-4" />
-              Load Compiled ZIP / JSON
+              <Plus className="h-4 w-4 shrink-0" />
+              <span className="truncate">Load Compiled ZIP / JSON</span>
             </button>
           </div>
         </section>
@@ -236,7 +268,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <QuickActionCard
             icon={<AlertCircle className="h-5 w-5 text-[#D93025] dark:text-[#FF453A]" />}
-            iconBg="bg-[#FF3B30]/10 dark:bg-[#FF453A]/15"
+            iconBg="bg-[#FF3B30]/10 dark:bg-[#FF453A]/16"
             title="Incorrect"
             meta={`${incorrect.toLocaleString()} to review`}
             disabled={incorrect === 0}
@@ -244,7 +276,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           />
           <QuickActionCard
             icon={<Bookmark className="h-5 w-5 text-[#B25E09] dark:text-[#FF9F0A]" />}
-            iconBg="bg-[#FF9500]/12 dark:bg-[#FF9F0A]/15"
+            iconBg="bg-[#FF9500]/12 dark:bg-[#FF9F0A]/16"
             title="Flagged"
             meta={`${flagged.toLocaleString()} saved`}
             disabled={flagged === 0}
@@ -252,7 +284,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           />
           <QuickActionCard
             icon={<Clock className="h-5 w-5 text-[#007AFF] dark:text-[#409CFF]" />}
-            iconBg="bg-[#007AFF]/10 dark:bg-[#0A84FF]/15"
+            iconBg="bg-[#007AFF]/10 dark:bg-[#0A84FF]/16"
             title="Timed Exam"
             meta="25 mixed questions"
             disabled={questions.length === 0}
@@ -275,7 +307,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <h2 className="text-lg font-semibold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
             Saved Offline Banks
           </h2>
-          <span className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+          <span className="text-xs text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
             {decks.length} {decks.length === 1 ? 'bank' : 'banks'}
           </span>
         </div>
@@ -288,25 +320,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 key={deck.id}
                 type="button"
                 onClick={() => onSelectDeck(deck.id)}
-                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors min-h-[64px] hover:bg-[#F2F2F7]/70 dark:hover:bg-[#2C2C2E] ${
+                className={`flex w-full min-w-0 items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors min-h-[64px] hover:bg-[#767680]/6 active:bg-[#767680]/10 dark:hover:bg-[#2C2C2E] ${
                   idx > 0 ? 'border-t ios-separator' : ''
                 }`}
               >
-                <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex min-w-0 flex-1 items-center gap-3.5">
                   <div
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                       isActive
-                        ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
-                        : 'bg-[#F2F2F7] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
+                        ? 'bg-[#007AFF] text-white shadow-sm dark:bg-[#0A84FF]'
+                        : 'bg-[#767680]/10 text-[#5C5C60] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
                     }`}
                   >
                     <Layers className="h-5 w-5" />
                   </div>
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
                       {deck.name}
                     </p>
-                    <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    <p className="truncate text-xs text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
                       {deck.questionCount.toLocaleString()} Qs · {deck.chapterCount} chapters · {deck.imageCount.toLocaleString()} images
                     </p>
                   </div>
@@ -335,28 +367,34 @@ const QuickActionCard: React.FC<{
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className="ios-card flex min-h-[104px] flex-col items-start justify-between p-4 text-left transition-all hover:bg-white/90 active:scale-[0.98] disabled:opacity-45 disabled:hover:bg-white dark:hover:bg-[#2C2C2E] dark:disabled:hover:bg-[#1C1C1E]"
+    className="ios-card flex min-h-[108px] min-w-0 flex-col items-start justify-between p-4 text-left transition-all hover:shadow-md active:scale-[0.97] disabled:opacity-45 disabled:shadow-none"
   >
     <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBg}`}>
       {icon}
     </span>
-    <div className="mt-3">
-      <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">{title}</p>
-      <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">{meta}</p>
+    <div className="mt-3 w-full min-w-0">
+      <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">{title}</p>
+      <p className="truncate text-xs text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">{meta}</p>
     </div>
   </button>
 );
 
 const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
-  const size = 56;
-  const stroke = 5;
+  const size = 58;
+  const stroke = 5.5;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const offset = c - (Math.min(100, Math.max(0, value)) / 100) * c;
 
   return (
-    <div className="relative h-14 w-14 shrink-0" aria-label={`${value}% complete`}>
+    <div className="relative h-[58px] w-[58px] shrink-0" aria-label={`${value}% complete`}>
       <svg className="h-full w-full -rotate-90" viewBox={`0 0 ${size} ${size}`}>
+        <defs>
+          <linearGradient id="meddeck-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#0A84FF" />
+            <stop offset="100%" stopColor="#38BDF8" />
+          </linearGradient>
+        </defs>
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -371,12 +409,12 @@ const ProgressRing: React.FC<{ value: number }> = ({ value }) => {
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="currentColor"
+          stroke="url(#meddeck-ring)"
           strokeWidth={stroke}
           strokeDasharray={c}
           strokeDashoffset={offset}
           strokeLinecap="round"
-          className="text-[#007AFF] transition-all duration-300 dark:text-[#0A84FF]"
+          className="transition-all duration-300"
         />
       </svg>
       <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">

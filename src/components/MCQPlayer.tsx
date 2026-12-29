@@ -224,7 +224,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   }, 0);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F2F2F7] dark:bg-black">
+    <div className="relative flex min-h-[100dvh] flex-col">
       {/* Compact Sticky Top Bar (48px) */}
       <header className="ios-glass sticky top-0 z-30 border-b ios-separator pt-safe">
         <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-2 px-2 sm:px-4">
@@ -288,16 +288,17 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 sm:px-6 lg:pb-12 lg:pt-6">
+      <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-[calc(6.25rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pt-6">
         <div
-          className={`grid gap-5 ${
+          key={question.id}
+          className={`grid gap-5 animate-question-in ${
             isRevealed ? 'lg:grid-cols-12 lg:items-start' : 'lg:grid-cols-12'
           }`}
         >
           {/* Left Column: Question Stem + Images + Options */}
-          <div className={isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'}>
+          <div className={`min-w-0 ${isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'}`}>
             <article className="ios-card p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-3 text-xs text-[#636366] dark:text-[#AEAEB2]">
+              <div className="flex items-center justify-between gap-3 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
                 <span className="truncate font-medium">
                   {question.id} · {question.chapter}
                   {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
@@ -314,7 +315,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 )}
               </div>
 
-              <p className={`mt-3.5 font-normal text-[#1C1C1E] dark:text-[#F5F5F7] ${stemClass}`}>
+              <p className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}>
                 {question.question}
               </p>
 
@@ -347,7 +348,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 const isCorrectKey = key === question.correct_answer;
 
                 let containerStyle =
-                  'bg-white hover:bg-[#FAFAFC] dark:bg-[#1C1C1E] dark:hover:bg-[#2C2C2E]';
+                  'bg-white/95 hover:bg-white shadow-[var(--card-shadow)] border border-white/80 dark:bg-[#1C1C1E]/92 dark:hover:bg-[#2C2C2E] dark:border-white/9';
                 let badgeStyle =
                   'bg-[#F2F2F7] text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
                 let stateIcon: React.ReactNode = null;
@@ -356,22 +357,22 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 if (isRevealed) {
                   if (isCorrectKey) {
                     containerStyle =
-                      'bg-[#34C759]/10 ring-1 ring-[#34C759]/60 dark:bg-[#30D158]/14 dark:ring-[#30D158]/60';
+                      'bg-[#34C759]/11 ring-1 ring-inset ring-[#34C759]/65 dark:bg-[#30D158]/15 dark:ring-[#30D158]/65';
                     badgeStyle = 'bg-[#1E8E3E] text-white dark:bg-[#30D158] dark:text-black';
                     stateIcon = <Check className="h-4 w-4 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />;
                     stateLabel = isSelected ? 'Your answer · Correct' : 'Correct answer';
                   } else if (isSelected && !isCorrectKey) {
                     containerStyle =
-                      'bg-[#FF3B30]/9 ring-1 ring-[#FF3B30]/55 dark:bg-[#FF453A]/14 dark:ring-[#FF453A]/55';
+                      'bg-[#FF3B30]/10 ring-1 ring-inset ring-[#FF3B30]/60 dark:bg-[#FF453A]/15 dark:ring-[#FF453A]/60';
                     badgeStyle = 'bg-[#D93025] text-white dark:bg-[#FF453A] dark:text-black';
                     stateIcon = <X className="h-4 w-4 shrink-0 text-[#D93025] dark:text-[#FF453A]" />;
                     stateLabel = 'Your answer · Incorrect';
                   } else {
-                    containerStyle = 'bg-white/65 opacity-75 dark:bg-[#1C1C1E]/65';
+                    containerStyle = 'bg-white/60 border border-black/4 opacity-75 dark:bg-[#1C1C1E]/60 dark:border-white/5';
                   }
                 } else if (isSelected) {
                   containerStyle =
-                    'bg-[#007AFF]/10 ring-1 ring-[#007AFF] dark:bg-[#0A84FF]/16 dark:ring-[#0A84FF]';
+                    'bg-[#007AFF]/10 ring-1 ring-inset ring-[#007AFF] dark:bg-[#0A84FF]/18 dark:ring-[#0A84FF]';
                   badgeStyle = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
                 }
 
@@ -383,7 +384,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     aria-checked={isSelected}
                     disabled={isRevealed && !isExam}
                     onClick={() => handleSelectOption(key)}
-                    className={`flex w-full items-start gap-3.5 rounded-2xl p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 min-h-[58px] active:scale-[0.99] disabled:active:scale-100 ${containerStyle}`}
+                    className={`flex w-full min-w-0 items-start gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 min-h-[58px] active:scale-[0.99] disabled:active:scale-100 ${containerStyle}`}
                   >
                     <span
                       className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${badgeStyle}`}
@@ -391,7 +392,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                       {key}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span className={`block text-[#1C1C1E] dark:text-[#F5F5F7] ${optTextClass}`}>
+                      <span className={`block text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${optTextClass}`}>
                         {text}
                       </span>
                       {stateLabel && (
@@ -481,17 +482,17 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
           {/* Right Column (Desktop) / Below Options (Mobile): Explanation & Figures */}
           {isRevealed && (
-            <aside className="space-y-4 lg:col-span-5 lg:sticky lg:top-20 animate-fade-in">
+            <aside className="min-w-0 space-y-4 lg:col-span-5 lg:sticky lg:top-[4.75rem] lg:max-h-[calc(100dvh-10rem)] lg:overflow-y-auto lg:pr-0.5 animate-fade-in">
               <div className="ios-card p-5 sm:p-6">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-start gap-2.5">
                   {selectedOption === question.correct_answer ? (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
                   ) : selectedOption ? (
-                    <XCircle className="h-5 w-5 shrink-0 text-[#D93025] dark:text-[#FF453A]" />
+                    <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#D93025] dark:text-[#FF453A]" />
                   ) : (
-                    <CheckCircle2 className="h-5 w-5 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
                   )}
-                  <h2 className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  <h2 className="min-w-0 text-base font-semibold leading-snug text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7]">
                     Answer: {question.correct_answer}
                     {question.options[question.correct_answer]
                       ? ` · ${question.options[question.correct_answer]}`
@@ -500,7 +501,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 </div>
 
                 {explanationBlocks.length > 0 ? (
-                  <div className="mt-4 space-y-2.5 text-[14.5px] leading-[1.62] text-[#2C2C2E] dark:text-[#E5E5EA]">
+                  <div className="mt-4 space-y-2.5 text-[14.5px] leading-[1.62] text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
                     {explanationBlocks.map((b, i) => {
                       if (b.type === 'heading') {
                         return (
@@ -536,7 +537,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     </h3>
                     <div className="mt-2.5 space-y-2.5">
                       {uniqueWhyWrong.map((item) => (
-                        <div key={item.option} className="text-sm leading-relaxed text-[#2C2C2E] dark:text-[#E5E5EA]">
+                        <div key={item.option} className="text-sm leading-relaxed text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
                           <span className="font-semibold text-[#D93025] dark:text-[#FF453A]">
                             Option {item.option}:{' '}
                           </span>
@@ -564,20 +565,20 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         </div>
       </main>
 
-      {/* Slim Thumb-Zone Bottom Bar (56px) */}
-      <footer className="ios-glass fixed bottom-0 left-0 right-0 z-30 border-t ios-separator pb-safe">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:px-6">
+      {/* Floating Liquid Glass Bottom Action Dock */}
+      <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+        <div className="ios-glass-dock pointer-events-auto mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-3 rounded-[26px] px-2 sm:px-3">
           <button
             type="button"
             disabled={session.currentIndex === 0}
             onClick={() => onChangeIndex(session.currentIndex - 1)}
-            className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white px-4 text-sm font-semibold text-[#1C1C1E] shadow-sm transition-colors hover:bg-[#E5E5EA] disabled:opacity-40 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+            className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-[18px] bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-all hover:bg-[#767680]/16 active:scale-[0.97] disabled:opacity-35 whitespace-nowrap dark:bg-white/10 dark:text-[#F5F5F7]"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Previous</span>
           </button>
 
-          <span className="hidden text-xs text-[#636366] sm:inline dark:text-[#AEAEB2]">
+          <span className="hidden text-xs text-[#5C5C60] sm:inline dark:text-[#AEAEB2]">
             Keys: A–D select · ← → navigate · F flag
           </span>
 
@@ -589,7 +590,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 onChangeIndex(session.currentIndex + 1);
               }
             }}
-            className="inline-flex min-h-[44px] min-w-[116px] items-center justify-center gap-1 rounded-xl bg-[#007AFF] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0066D6] disabled:opacity-40 whitespace-nowrap dark:bg-[#0A84FF]"
+            className="inline-flex min-h-[42px] min-w-[116px] items-center justify-center gap-1 rounded-[18px] bg-[#007AFF] px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.97] disabled:opacity-35 whitespace-nowrap dark:bg-[#0A84FF]"
           >
             <span>Next</span>
             <ChevronRight className="h-4 w-4" />
@@ -607,7 +608,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Question navigator"
-            className="flex max-h-[82vh] w-full max-w-xl flex-col rounded-t-[28px] bg-[#F2F2F7] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            className="flex max-h-[85dvh] w-full max-w-xl flex-col rounded-t-[28px] bg-[#F2F2F7] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="shrink-0 border-b ios-separator px-5 pt-3 pb-4">
@@ -650,7 +651,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-6 gap-2 overflow-y-auto p-5 sm:grid-cols-8">
+            <div className="grid auto-rows-min content-start grid-cols-5 gap-2 overflow-y-auto p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:grid-cols-8">
               {session.questionIds.map((id, idx) => {
                 const p = progressMap.get(id);
                 const q = questionsById.get(id);
@@ -706,7 +707,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Exam results"
-            className="w-full max-w-md rounded-t-[28px] bg-white p-6 pb-8 shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />

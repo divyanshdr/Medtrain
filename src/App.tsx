@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  FileArchive,
   Layers,
   Plus,
   Settings,
@@ -63,6 +64,8 @@ export default function App() {
   }>({ open: false, mode: 'bundle' });
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const dragDepthRef = useRef(0);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -253,7 +256,6 @@ export default function App() {
 
   const handleStartChapter = (chapter: string) => {
     const ids = questions.filter((q) => q.chapter === chapter).map((q) => q.id);
-    // Resume at first unanswered question inside the chapter
     const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
     openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
   };
@@ -374,7 +376,6 @@ export default function App() {
     setSession((s) =>
       s ? { ...s, submittedAt: Date.now(), durationSeconds } : null
     );
-    // Persist exam answers to deck progress
     for (const [qId, opt] of Object.entries(session.examAnswers)) {
       const q = questionsById.get(qId);
       if (!q) continue;
@@ -410,9 +411,39 @@ export default function App() {
     });
   };
 
+  const handleGlobalDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (importModal.open) return;
+    if (e.dataTransfer.types.includes('Files')) {
+      dragDepthRef.current += 1;
+      setIsDraggingOver(true);
+    }
+  };
+
+  const handleGlobalDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDraggingOver(false);
+  };
+
+  const handleGlobalDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+    if (importModal.open) return;
+    if (!e.dataTransfer.files?.length) return;
+    try {
+      const result = await importCompiledFiles(e.dataTransfer.files);
+      await handleImportSuccess(result);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to import dropped files.');
+    }
+  };
+
   if (booting) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F2F2F7] dark:bg-black">
+      <div className="relative flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
+        <div className="ios-ambient-bg" aria-hidden="true" />
         <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#007AFF] border-t-transparent dark:border-[#0A84FF]" />
       </div>
     );
@@ -421,7 +452,8 @@ export default function App() {
   // Full-screen distraction-free MCQ player
   if (session && activeDeck) {
     return (
-      <>
+      <div className="relative min-h-[100dvh]">
+        <div className="ios-ambient-bg" aria-hidden="true" />
         <OfflineBanner />
         <MCQPlayer
           deckId={activeDeck.id}
@@ -451,8 +483,8 @@ export default function App() {
           onClose={() => setImportModal((m) => ({ ...m, open: false }))}
           onSuccess={handleImportSuccess}
         />
-        {toast && <Toast message={toast} />}
-      </>
+        {toast && <Toast message={toast} elevated />}
+      </div>
     );
   }
 
@@ -463,69 +495,67 @@ export default function App() {
     { key: 'settings', label: 'Settings', icon: <Settings className="h-5 w-5" /> },
   ];
 
-  const handleGlobalDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    if (!e.dataTransfer.files?.length) return;
-    try {
-      const result = await importCompiledFiles(e.dataTransfer.files);
-      await handleImportSuccess(result);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to import dropped files.');
-    }
-  };
-
   return (
     <div
+      onDragEnter={handleGlobalDragEnter}
       onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleGlobalDragLeave}
       onDrop={handleGlobalDrop}
-      className="flex min-h-screen flex-col bg-[#F2F2F7] text-[#1C1C1E] dark:bg-black dark:text-[#F5F5F7]"
+      className="relative flex min-h-[100dvh] flex-col text-[var(--text-primary)]"
     >
+      <div className="ios-ambient-bg" aria-hidden="true" />
       <OfflineBanner />
 
-      {/* Clean 3-Zone Top Bar (48px mobile, 56px desktop) */}
+      {/* Clean 3-Zone Liquid Glass Top Bar (48px mobile, 56px desktop) */}
       <header className="ios-glass sticky top-0 z-30 border-b ios-separator pt-safe">
         <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 md:h-14">
           <button
             type="button"
             onClick={() => setTab('library')}
-            className="text-lg font-bold tracking-tight text-[#1C1C1E] whitespace-nowrap shrink-0 dark:text-[#F5F5F7]"
+            className="text-[17px] font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0"
           >
             MedDeck
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-            {navItems.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setTab(item.key)}
-                className={`relative py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  tab === item.key
-                    ? 'font-semibold text-[#007AFF] dark:text-[#409CFF]'
-                    : 'text-[#636366] hover:text-[#1C1C1E] dark:text-[#AEAEB2] dark:hover:text-[#F5F5F7]'
-                }`}
-              >
-                {item.label}
-                {tab === item.key && (
-                  <span className="absolute -bottom-[17px] left-0 right-0 h-[2px] rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" />
-                )}
-              </button>
-            ))}
+          <nav
+            aria-label="Desktop navigation"
+            className="hidden md:flex h-full items-center gap-1 text-sm font-medium"
+          >
+            {navItems.map((item) => {
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`relative flex h-full items-center px-3.5 transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'font-semibold text-[#007AFF] dark:text-[#409CFF]'
+                      : 'text-[#5C5C60] hover:text-[#1C1C1E] dark:text-[#AEAEB2] dark:hover:text-[#F5F5F7]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {active && (
+                    <span className="absolute bottom-0 left-3 right-3 h-[2.5px] rounded-t-full bg-[#007AFF] dark:bg-[#0A84FF]" />
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           <button
             type="button"
             onClick={() => setImportModal({ open: true, mode: 'bundle' })}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#007AFF] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#0066D6] whitespace-nowrap shrink-0 dark:bg-[#0A84FF]"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#007AFF] px-4 text-xs font-semibold text-white shadow-sm transition-all hover:bg-[#0062CC] active:scale-[0.97] whitespace-nowrap shrink-0 dark:bg-[#0A84FF] dark:hover:bg-[#409CFF]"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
             <span>Import</span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 pb-20 md:pb-8">
+      <main className="relative z-10 flex-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10">
         {tab === 'library' && (
           <LibraryView
             decks={decks}
@@ -575,12 +605,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Tab Bar (56px, safe-area aware) */}
-      <nav
-        aria-label="Primary navigation"
-        className="ios-glass fixed bottom-0 left-0 right-0 z-40 border-t ios-separator pb-safe md:hidden"
-      >
-        <div className="grid h-14 grid-cols-4 items-center">
+      {/* Floating iOS Liquid Glass Bottom Dock (Mobile < md) */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
+        <nav
+          aria-label="Primary navigation"
+          className="ios-glass-dock pointer-events-auto mx-auto grid h-[58px] max-w-md grid-cols-4 items-center gap-1 rounded-[28px] p-1.5"
+        >
           {navItems.map((item) => {
             const active = tab === item.key;
             return (
@@ -588,19 +618,38 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setTab(item.key)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 transition-colors ${
+                className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] transition-all duration-150 active:scale-[0.96] ${
                   active
-                    ? 'text-[#007AFF] dark:text-[#0A84FF]'
-                    : 'text-[#8E8E93] dark:text-[#8E8E93]'
+                    ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
+                    : 'text-[#636366] hover:text-[#1C1C1E] dark:text-[#AEAEB2]'
                 }`}
               >
                 {item.icon}
-                <span className="text-[10px] font-medium tracking-tight">{item.label}</span>
+                <span className="text-[10px] font-semibold tracking-tight leading-none">
+                  {item.label}
+                </span>
               </button>
             );
           })}
+        </nav>
+      </div>
+
+      {/* Full-screen Drag & Drop Overlay */}
+      {isDraggingOver && (
+        <div className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/25 p-6 backdrop-blur-md animate-fade-in">
+          <div className="ios-card flex max-w-sm flex-col items-center px-8 py-10 text-center ring-2 ring-[#007AFF] dark:ring-[#0A84FF]">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#409CFF]">
+              <FileArchive className="h-7 w-7" />
+            </span>
+            <p className="mt-4 text-lg font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Drop to save offline
+            </p>
+            <p className="mt-1 text-sm text-[#5C5C60] dark:text-[#AEAEB2]">
+              Release your compiled ZIP bundle or JSON file to import immediately.
+            </p>
+          </div>
         </div>
-      </nav>
+      )}
 
       <ImportModal
         isOpen={importModal.open}
@@ -615,11 +664,15 @@ export default function App() {
   );
 }
 
-const Toast: React.FC<{ message: string }> = ({ message }) => (
+const Toast: React.FC<{ message: string; elevated?: boolean }> = ({ message, elevated }) => (
   <div
     role="status"
     aria-live="polite"
-    className="fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 rounded-2xl bg-[#1C1C1E]/92 px-4 py-2.5 text-xs font-medium text-white shadow-xl backdrop-blur-md animate-pop-in md:bottom-6 dark:bg-[#2C2C2E]/95"
+    className={`fixed left-1/2 z-[65] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl bg-[#1C1C1E]/92 px-4 py-2.5 text-center text-xs font-medium text-white shadow-xl backdrop-blur-xl animate-pop-in dark:bg-[#2C2C2E]/95 ${
+      elevated
+        ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))]'
+        : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6'
+    }`}
   >
     {message}
   </div>
