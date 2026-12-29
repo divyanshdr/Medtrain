@@ -19,6 +19,7 @@ import type {
   TabKey,
 } from './types';
 import {
+  bulkUpdateQuestionSubsections,
   clearDeckProgress,
   deleteDeck,
   getDeckExamHistory,
@@ -28,10 +29,22 @@ import {
   saveDeckMeta,
   saveExamRecord,
   saveProgressItem,
+  setChapterSubject,
   updateDeckDetails,
 } from './lib/db';
+import {
+  computeConfirmReinsertOffset,
+  computeWrongReinsertOffset,
+  weightedShuffleIds,
+} from './lib/equation';
 import { importCompiledFiles } from './lib/importer';
-import { useAppUpdate, useDailyGoal, useFontSize, useTheme } from './hooks/usePWA';
+import {
+  useAppUpdate,
+  useDailyGoal,
+  useFontSize,
+  useSoundPref,
+  useTheme,
+} from './hooks/usePWA';
 import { OfflineBanner, UpdateBanner } from './components/IconsAndBadges';
 import { ImportModal } from './components/ImportModal';
 import { LibraryView } from './components/LibraryView';
@@ -55,6 +68,7 @@ export default function App() {
   const { theme, setTheme } = useTheme();
   const { fontSize, setFontSize } = useFontSize();
   const { dailyGoal, setDailyGoal } = useDailyGoal();
+  const { soundEnabled, setSoundEnabled } = useSoundPref();
 
   const [booting, setBooting] = useState(true);
   const [decks, setDecks] = useState<DeckMeta[]>([]);
@@ -72,6 +86,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragDepthRef = useRef(0);
+  const equationRequeueCountsRef = useRef<Record<string, number>>({});
 
   const isInActiveExam = Boolean(session && session.mode === 'exam' && !session.submittedAt);
   const appUpdate = useAppUpdate({ suppressAutoReload: isInActiveExam });
@@ -95,6 +110,14 @@ export default function App() {
     const map = new Map<string, StoredQuestion>();
     for (const q of questions) map.set(q.id, q);
     return map;
+  }, [questions]);
+
+  const allSubsections = useMemo(() => {
+    const set = new Set<string>();
+    for (const q of questions) {
+      if (q.subsection?.trim()) set.add(q.subsection.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [questions]);
 
   const loadDeckData = useCallback(async (deckId: string) => {
@@ -229,9 +252,19 @@ export default function App() {
   };
 
   const handleStartQuickSession = (
-    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images'
+    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation'
   ) => {
     if (!activeDeck || questions.length === 0) return;
+
+    if (kind === 'equation') {
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(
+        questions.map((q) => q.id),
+        progressMap
+      );
+      openSession('Equation Mode', ordered, 'equation', 0, { shuffleOptions: false });
+      return;
+    }
 
     if (kind === 'continue') {
       if (activeDeck.lastChapter) {
@@ -287,11 +320,72 @@ export default function App() {
     openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
   };
 
+  const handleOpenDeckChapter = async (deckId: string, chapter: string) => {
+    if (deckId === activeDeckId) {
+      handleStartChapter(chapter);
+      return;
+    }
+    setActiveDeckId(deckId);
+    try {
+      localStorage.setItem(ACTIVE_DECK_KEY, deckId);
+    } catch {
+      // ignore
+    }
+    const [qs, prog, history] = await Promise.all([
+      getDeckQuestions(deckId),
+      getDeckProgress(deckId),
+      getDeckExamHistory(deckId),
+    ]);
+    setQuestions(qs);
+    setProgressMap(prog);
+    setExamHistory(history);
+    const ids = qs.filter((q) => q.chapter === chapter).map((q) => q.id);
+    const firstOpen = ids.findIndex((id) => !prog.get(id)?.selectedOption);
+    openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+  };
+
+  const handleSetChapterSubject = async (chapter: string, subject: string) => {
+    if (!activeDeck) return;
+    const updated = await setChapterSubject(activeDeck.id, chapter, subject);
+    if (updated) {
+      setDecks((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      showToast(
+        subject.trim()
+          ? `Tagged "${chapter}" under ${subject.trim()}.`
+          : `Removed subject tag from "${chapter}".`
+      );
+    }
+  };
+
+  const handleStartSubsection = (chapter: string, subsection: string) => {
+    const ids = questions
+      .filter((q) => q.chapter === chapter && (q.subsection ?? '') === subsection)
+      .map((q) => q.id);
+    const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
+    openSession(`${chapter} › ${subsection}`, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+  };
+
+  const handleAssignSubsection = async (questionIds: string[], subsection: string) => {
+    if (!activeDeck || questionIds.length === 0) return;
+    const trimmed = subsection.trim();
+    await bulkUpdateQuestionSubsections(activeDeck.id, questionIds, trimmed);
+    const idSet = new Set(questionIds);
+    setQuestions((prev) =>
+      prev.map((q) => (idSet.has(q.id) ? { ...q, subsection: trimmed || undefined } : q))
+    );
+    showToast(
+      trimmed
+        ? `Assigned "${trimmed}" to ${questionIds.length} ${questionIds.length === 1 ? 'question' : 'questions'}.`
+        : `Cleared subsection from ${questionIds.length} ${questionIds.length === 1 ? 'question' : 'questions'}.`
+    );
+  };
+
   const handleStartCustomSession = ({
     title,
     mode,
     filter,
     chapters,
+    subsections,
     shuffle,
     shuffleOptions,
     limit,
@@ -301,6 +395,7 @@ export default function App() {
     mode: SessionMode;
     filter: SessionFilter;
     chapters: string[];
+    subsections: string[];
     shuffle: boolean;
     shuffleOptions: boolean;
     limit: number | null;
@@ -310,6 +405,10 @@ export default function App() {
     if (chapters.length > 0) {
       const chSet = new Set(chapters);
       pool = pool.filter((q) => chSet.has(q.chapter));
+    }
+    if (subsections.length > 0) {
+      const subSet = new Set(subsections);
+      pool = pool.filter((q) => Boolean(q.subsection && subSet.has(q.subsection)));
     }
     if (filter === 'unanswered') {
       pool = pool.filter((q) => !progressMap.get(q.id)?.selectedOption);
@@ -338,11 +437,16 @@ export default function App() {
     }
 
     let ids = pool.map((q) => q.id);
-    if (shuffle) ids = shuffleArray(ids);
+    if (mode === 'equation') {
+      equationRequeueCountsRef.current = {};
+      ids = weightedShuffleIds(ids, progressMap);
+    } else if (shuffle) {
+      ids = shuffleArray(ids);
+    }
     if (limit !== null) ids = ids.slice(0, limit);
     openSession(title, ids, mode, 0, {
       shuffleOptions,
-      timeLimitSeconds: timeLimitMinutes ? timeLimitMinutes * 60 : undefined,
+      timeLimitSeconds: mode === 'exam' && timeLimitMinutes ? timeLimitMinutes * 60 : undefined,
     });
   };
 
@@ -360,6 +464,8 @@ export default function App() {
       isCorrect: prev?.isCorrect,
       attempts: prev?.attempts ?? 0,
       streak: prev?.streak ?? 0,
+      wrongCount: prev?.wrongCount ?? 0,
+      rightCount: prev?.rightCount ?? 0,
       confidence: prev?.confidence,
       flagged: prev?.flagged ?? false,
       note: prev?.note ?? '',
@@ -378,14 +484,61 @@ export default function App() {
   const handleAnswerStudy = async (question: StoredQuestion, option: string) => {
     const isCorrect = option === question.correct_answer;
     const prev = progressMap.get(question.id);
+    const prevWrong =
+      prev?.wrongCount ?? (prev?.selectedOption && prev.isCorrect === false ? 1 : 0);
+    const prevRight =
+      prev?.rightCount ?? (prev?.selectedOption && prev.isCorrect === true ? 1 : 0);
+    setSession((s) =>
+      s
+        ? { ...s, studyAnswers: { ...(s.studyAnswers ?? {}), [question.id]: option } }
+        : null
+    );
     await upsertProgress(question.id, {
       selectedOption: option,
       isCorrect,
       attempts: (prev?.attempts ?? 0) + 1,
       streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
+      wrongCount: isCorrect ? prevWrong : prevWrong + 1,
+      rightCount: isCorrect ? prevRight + 1 : prevRight,
       answeredAt: Date.now(),
     });
     await persistLastPosition(question);
+  };
+
+  const handleRequeueEquation = (
+    questionId: string,
+    wrongCount: number,
+    isCorrect: boolean,
+    newStreak: number
+  ): number | null => {
+    if (!session || session.mode !== 'equation') return null;
+    const used = equationRequeueCountsRef.current[questionId] ?? 0;
+    const remainingAhead = Math.max(0, session.questionIds.length - (session.currentIndex + 1));
+
+    // After 2+ consecutive right clicks, never re-insert — let it cool down
+    if (isCorrect && newStreak >= 2) return null;
+
+    // Limit total re-insertions per question per run so a session always concludes cleanly
+    if (used >= 3) return null;
+
+    let offset: number | null = null;
+    if (!isCorrect) {
+      offset = computeWrongReinsertOffset(remainingAhead, wrongCount);
+    } else if (wrongCount > 0 && newStreak === 1 && used < 2) {
+      // One gentle confirmation pass so user can earn their 2nd consecutive right click
+      offset = computeConfirmReinsertOffset(remainingAhead);
+    }
+
+    if (offset === null) return null;
+    equationRequeueCountsRef.current[questionId] = used + 1;
+    const insertAt = session.currentIndex + 1 + offset;
+    setSession((s) => {
+      if (!s || s.mode !== 'equation') return s;
+      const nextIds = [...s.questionIds];
+      nextIds.splice(Math.min(insertAt, nextIds.length), 0, questionId);
+      return { ...s, questionIds: nextIds };
+    });
+    return offset;
   };
 
   const handleResetQuestion = async (question: StoredQuestion) => {
@@ -418,7 +571,7 @@ export default function App() {
     showToast('Note saved offline.');
   };
 
-  const handleSubmitExam = async () => {
+  const handleSubmitExam = async (efficiency: number) => {
     if (!session || !activeDeck) return;
     const durationSeconds = Math.max(
       1,
@@ -435,11 +588,17 @@ export default function App() {
       const isCorrect = opt === q.correct_answer;
       if (isCorrect) correctCount++;
       const prev = progressMap.get(qId);
+      const prevWrong =
+        prev?.wrongCount ?? (prev?.selectedOption && prev.isCorrect === false ? 1 : 0);
+      const prevRight =
+        prev?.rightCount ?? (prev?.selectedOption && prev.isCorrect === true ? 1 : 0);
       await upsertProgress(qId, {
         selectedOption: opt,
         isCorrect,
         attempts: (prev?.attempts ?? 0) + 1,
         streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
+        wrongCount: isCorrect ? prevWrong : prevWrong + 1,
+        rightCount: isCorrect ? prevRight + 1 : prevRight,
         answeredAt: Date.now(),
       });
     }
@@ -455,7 +614,34 @@ export default function App() {
         session.questionIds.length > 0
           ? Math.round((correctCount / session.questionIds.length) * 100)
           : 0,
+      efficiency,
       durationSeconds,
+      completedAt: Date.now(),
+      questionIds: session.questionIds,
+    };
+    await saveExamRecord(record);
+    setExamHistory((prev) => [record, ...prev]);
+  };
+
+  const handleFinishStudySession = async (summary: {
+    correct: number;
+    answered: number;
+    total: number;
+    accuracy: number;
+    efficiency: number;
+    durationSeconds: number;
+  }) => {
+    if (!session || !activeDeck) return;
+    const record: ExamRecord = {
+      id: `study-${Date.now()}`,
+      deckId: activeDeck.id,
+      title: session.title,
+      total: summary.total,
+      answered: summary.answered,
+      correct: summary.correct,
+      accuracy: summary.accuracy,
+      efficiency: summary.efficiency,
+      durationSeconds: summary.durationSeconds,
       completedAt: Date.now(),
       questionIds: session.questionIds,
     };
@@ -534,9 +720,12 @@ export default function App() {
           session={session}
           questionsById={questionsById}
           progressMap={progressMap}
+          allSubsections={allSubsections}
           fontSize={fontSize}
+          soundEnabled={soundEnabled}
           imageVersion={imageVersion}
           onExit={() => setSession(null)}
+          onToggleSound={() => setSoundEnabled(!soundEnabled)}
           onChangeIndex={handleChangeSessionIndex}
           onAnswerStudy={handleAnswerStudy}
           onResetQuestion={handleResetQuestion}
@@ -547,8 +736,11 @@ export default function App() {
             )
           }
           onSubmitExam={handleSubmitExam}
+          onFinishStudySession={handleFinishStudySession}
+          onRequeueEquation={handleRequeueEquation}
           onToggleFlag={handleToggleFlag}
           onSaveNote={handleSaveNote}
+          onUpdateSubsection={(q, sub) => handleAssignSubsection([q.id], sub)}
           onAttachImages={() => setImportModal({ open: true, mode: 'attach_images' })}
         />
         <ImportModal
@@ -653,10 +845,15 @@ export default function App() {
         {tab === 'chapters' && (
           <ChaptersView
             deck={activeDeck}
+            decks={decks}
             questions={questions}
             progressMap={progressMap}
             onStartChapter={handleStartChapter}
+            onOpenDeckChapter={handleOpenDeckChapter}
+            onStartSubsection={handleStartSubsection}
             onStartCustomSession={handleStartCustomSession}
+            onAssignSubsection={handleAssignSubsection}
+            onSetChapterSubject={handleSetChapterSubject}
             onOpenImport={() => setImportModal({ open: true, mode: 'bundle' })}
           />
         )}
@@ -677,6 +874,7 @@ export default function App() {
             theme={theme}
             fontSize={fontSize}
             dailyGoal={dailyGoal}
+            soundEnabled={soundEnabled}
             buildId={appUpdate.buildId}
             buildTime={appUpdate.buildTime}
             checkingUpdate={appUpdate.checking}
@@ -685,6 +883,7 @@ export default function App() {
             onChangeTheme={setTheme}
             onChangeFontSize={setFontSize}
             onChangeDailyGoal={setDailyGoal}
+            onChangeSoundEnabled={setSoundEnabled}
             onCheckUpdate={() => appUpdate.checkForUpdate(true)}
             onApplyUpdate={appUpdate.applyUpdate}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}

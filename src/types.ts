@@ -1,6 +1,7 @@
 export interface Question {
   id: string;
   chapter: string;
+  subsection?: string;
   number: number;
   pdf_page?: number;
   question: string;
@@ -37,6 +38,7 @@ export interface DeckMeta {
   id: string;
   name: string;
   subject?: string;
+  chapterSubjects?: Record<string, string>;
   createdAt: number;
   updatedAt: number;
   questionCount: number;
@@ -61,6 +63,8 @@ export interface QuestionProgress {
   isCorrect?: boolean;
   attempts: number;
   streak?: number;
+  wrongCount?: number;
+  rightCount?: number;
   confidence?: 'again' | 'hard' | 'good';
   flagged: boolean;
   note: string;
@@ -76,12 +80,13 @@ export interface ExamRecord {
   answered: number;
   correct: number;
   accuracy: number;
+  efficiency?: number;
   durationSeconds: number;
   completedAt: number;
   questionIds: string[];
 }
 
-export type SessionMode = 'study' | 'exam';
+export type SessionMode = 'study' | 'exam' | 'equation';
 export type SessionFilter =
   | 'all'
   | 'unanswered'
@@ -101,6 +106,7 @@ export interface ActiveSession {
   submittedAt?: number;
   examAnswers: Record<string, string>;
   examFlags: Record<string, boolean>;
+  studyAnswers?: Record<string, string>;
   durationSeconds?: number;
   timeLimitSeconds?: number;
   shuffleOptions?: boolean;

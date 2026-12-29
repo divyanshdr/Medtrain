@@ -353,3 +353,28 @@ export function useDailyGoal() {
 
   return { dailyGoal, setDailyGoal };
 }
+
+const SOUND_KEY = 'meddeck-sound-enabled';
+
+export function useSoundPref() {
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SOUND_KEY);
+      if (saved === 'false') return false;
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SOUND_KEY, String(soundEnabled));
+    } catch {
+      // ignore
+    }
+  }, [soundEnabled]);
+
+  return { soundEnabled, setSoundEnabled };
+}
+

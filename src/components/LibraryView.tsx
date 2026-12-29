@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Search,
+  Shuffle,
   Target,
   X,
 } from 'lucide-react';
@@ -28,7 +29,9 @@ interface LibraryViewProps {
   onSelectDeck: (deckId: string) => void;
   onRenameDeck: (deckId: string, name: string, subject: string) => Promise<void>;
   onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
-  onStartQuickSession: (kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images') => void;
+  onStartQuickSession: (
+    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation'
+  ) => void;
   onGoToChapters: () => void;
 }
 
@@ -360,6 +363,31 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Equation Mode (Whole-Bank Adaptive Random) */}
+      <section>
+        <button
+          type="button"
+          disabled={questions.length === 0}
+          onClick={() => onStartQuickSession('equation')}
+          className="ios-card group flex w-full items-center justify-between gap-4 p-4 sm:p-5 text-left transition-all hover:shadow-md active:scale-[0.99] disabled:opacity-45"
+        >
+          <div className="flex min-w-0 items-center gap-3.5">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#007AFF] to-[#5856D6] text-white shadow-sm">
+              <Shuffle className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[15px] font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                Equation Mode · Whole Bank
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
+                All {questions.length.toLocaleString()} Qs randomly in one go — missed questions appear more until you get 2 right in a row
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-5 w-5 shrink-0 text-[#C7C7CC] transition-transform group-hover:translate-x-0.5 dark:text-[#636366]" />
+        </button>
+      </section>
 
       {/* Quick Study Modes */}
       <section>

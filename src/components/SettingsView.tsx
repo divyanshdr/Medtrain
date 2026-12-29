@@ -9,6 +9,8 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { DeckMeta, FontSizePref, ThemePref } from '../types';
 import { formatBytes, getStorageEstimate } from '../lib/db';
@@ -24,6 +26,7 @@ interface SettingsViewProps {
   theme: ThemePref;
   fontSize: FontSizePref;
   dailyGoal: number;
+  soundEnabled: boolean;
   buildId: string;
   buildTime: string;
   checkingUpdate: boolean;
@@ -32,6 +35,7 @@ interface SettingsViewProps {
   onChangeTheme: (t: ThemePref) => void;
   onChangeFontSize: (f: FontSizePref) => void;
   onChangeDailyGoal: (g: number) => void;
+  onChangeSoundEnabled: (v: boolean) => void;
   onCheckUpdate: () => Promise<'updated' | 'latest' | 'offline'>;
   onApplyUpdate: () => Promise<void>;
   onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
@@ -46,6 +50,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   theme,
   fontSize,
   dailyGoal,
+  soundEnabled,
   buildId,
   buildTime,
   checkingUpdate,
@@ -54,6 +59,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeTheme,
   onChangeFontSize,
   onChangeDailyGoal,
+  onChangeSoundEnabled,
   onCheckUpdate,
   onApplyUpdate,
   onOpenImport,
@@ -201,7 +207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 px-4 py-3.5 border-b ios-separator sm:flex-row sm:items-center sm:justify-between">
             <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
               Daily question goal
             </span>
@@ -221,6 +227,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
+              ) : (
+                <VolumeX className="h-4 w-4 shrink-0 text-[#8E8E93]" />
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Sound effects
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
+                  Audio feedback for answers, flags, and finish
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundEnabled}
+              onClick={() => onChangeSoundEnabled(!soundEnabled)}
+              className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full transition-colors ${
+                soundEnabled ? 'bg-[#34C759] dark:bg-[#30D158]' : 'bg-[#767680]/30 dark:bg-[#3A3A3C]'
+              }`}
+            >
+              <span
+                className={`inline-block h-[27px] w-[27px] transform rounded-full bg-white shadow transition-transform ${
+                  soundEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                }`}
+              />
+            </button>
           </div>
         </div>
       </section>

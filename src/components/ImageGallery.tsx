@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { getBasename, getImageBlob } from '../lib/db';
+import { getBasename, getImageBlob, guessImageMime } from '../lib/db';
 
 interface LoadedImage {
   path: string;
   url: string | null;
+  dataUrlFallback: string | null;
   loading: boolean;
+  failed: boolean;
 }
 
 interface ImageGalleryProps {
@@ -14,6 +16,15 @@ interface ImageGalleryProps {
   label: string;
   onAttachImages?: () => void;
   imageVersion?: number;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read image'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export const ImageGallery: React.FC<ImageGalleryProps> = ({
@@ -26,6 +37,8 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
   const [items, setItems] = useState<LoadedImage[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
+  const pathSignature = paths.join('|');
+
   useEffect(() => {
     let cancelled = false;
     const createdUrls: string[] = [];
@@ -35,22 +48,67 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
       return;
     }
 
-    setItems(paths.map((p) => ({ path: p, url: null, loading: true })));
+    setItems(
+      paths.map((p) => ({
+        path: p,
+        url: null,
+        dataUrlFallback: null,
+        loading: true,
+        failed: false,
+      }))
+    );
 
     (async () => {
       const next: LoadedImage[] = [];
       for (const p of paths) {
-        const blob = await getImageBlob(deckId, p);
+        const trimmed = p.trim();
+        // Support direct http/https or data URLs if present in JSON
+        if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:image/')) {
+          next.push({
+            path: p,
+            url: trimmed,
+            dataUrlFallback: null,
+            loading: false,
+            failed: false,
+          });
+          continue;
+        }
+
+        const blob = await getImageBlob(deckId, trimmed);
         if (cancelled) {
           createdUrls.forEach((u) => URL.revokeObjectURL(u));
           return;
         }
         if (blob) {
-          const url = URL.createObjectURL(blob);
-          createdUrls.push(url);
-          next.push({ path: p, url, loading: false });
+          // Ensure proper image/* MIME type (fixes iPad/Safari blob: rendering with application/octet-stream)
+          const typedBlob =
+            blob.type && blob.type.startsWith('image/')
+              ? blob
+              : new Blob([blob], { type: guessImageMime(trimmed) });
+          let url = '';
+          let dataUrl: string | null = null;
+          try {
+            url = URL.createObjectURL(typedBlob);
+            createdUrls.push(url);
+          } catch {
+            dataUrl = await blobToDataUrl(typedBlob).catch(() => null);
+          }
+          // Pre-prepare data URL lazily only if onError fires or object URL failed
+          next.push({
+            path: p,
+            url: url || dataUrl,
+            dataUrlFallback: dataUrl,
+            loading: false,
+            failed: !(url || dataUrl),
+          });
         } else {
-          next.push({ path: p, url: null, loading: false });
+          next.push({
+            path: p,
+            url: null,
+            dataUrlFallback: null,
+            loading: false,
+            failed: false,
+          });
         }
       }
       if (!cancelled) setItems(next);
@@ -60,15 +118,40 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
       cancelled = true;
       createdUrls.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [deckId, paths.join('|'), imageVersion]);
+  }, [deckId, pathSignature, imageVersion]);
+
+  const handleImgError = async (itemPath: string) => {
+    // Retry via base64 Data URL fallback (fixes WebKit/iPad landscape blob URL quirks)
+    const target = items.find((i) => i.path === itemPath);
+    if (!target || target.failed) return;
+    if (target.url && target.url.startsWith('blob:')) {
+      const blob = await getImageBlob(deckId, itemPath).catch(() => null);
+      if (blob) {
+        const typedBlob =
+          blob.type && blob.type.startsWith('image/')
+            ? blob
+            : new Blob([blob], { type: guessImageMime(itemPath) });
+        const dataUrl = await blobToDataUrl(typedBlob).catch(() => null);
+        if (dataUrl) {
+          setItems((prev) =>
+            prev.map((i) => (i.path === itemPath ? { ...i, url: dataUrl, dataUrlFallback: dataUrl } : i))
+          );
+          return;
+        }
+      }
+    }
+    setItems((prev) =>
+      prev.map((i) => (i.path === itemPath ? { ...i, failed: true, url: null } : i))
+    );
+  };
 
   if (paths.length === 0) return null;
 
-  const availableItems = items.filter((i) => i.url !== null);
-  const missingCount = items.filter((i) => !i.loading && i.url === null).length;
+  const availableItems = items.filter((i) => i.url !== null && !i.failed);
+  const missingCount = items.filter((i) => !i.loading && (i.url === null || i.failed)).length;
 
   return (
-    <div className="space-y-2.5">
+    <div className="w-full space-y-2.5">
       <div className="flex items-center justify-between gap-3">
         <span className="text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
           {label} · {paths.length} {paths.length === 1 ? 'image' : 'images'}
@@ -86,7 +169,7 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
       </div>
 
       <div
-        className={`grid gap-3 ${
+        className={`grid w-full gap-3 ${
           paths.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
         }`}
       >
@@ -95,18 +178,18 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
             return (
               <div
                 key={item.path}
-                className="flex h-44 items-center justify-center rounded-2xl bg-[#E5E5EA]/60 dark:bg-[#2C2C2E]/70"
+                className="flex h-44 w-full items-center justify-center rounded-2xl bg-[#E5E5EA]/60 dark:bg-[#2C2C2E]/70"
               >
                 <span className="text-xs text-[#636366] dark:text-[#AEAEB2]">Loading image…</span>
               </div>
             );
           }
 
-          if (!item.url) {
+          if (!item.url || item.failed) {
             return (
               <div
                 key={item.path}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-[#C7C7CC] bg-[#F2F2F7]/70 px-4 py-3.5 dark:border-[#48484A] dark:bg-[#2C2C2E]/50"
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-dashed border-[#C7C7CC] bg-[#F2F2F7]/70 px-4 py-3.5 dark:border-[#48484A] dark:bg-[#2C2C2E]/50"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E5E5EA] text-[#636366] dark:bg-[#3A3A3C] dark:text-[#AEAEB2]">
@@ -117,7 +200,9 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
                       {getBasename(item.path)}
                     </p>
                     <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
-                      Not bundled yet — load the images folder or ZIP
+                      {item.failed
+                        ? 'Could not decode image — try re-attaching images'
+                        : 'Not bundled yet — load the images folder or ZIP'}
                     </p>
                   </div>
                 </div>
@@ -140,13 +225,15 @@ export const ImageGallery: React.FC<ImageGalleryProps> = ({
               key={item.path}
               type="button"
               onClick={() => setLightboxIndex(availIdx)}
-              className="group relative overflow-hidden rounded-2xl bg-[#F2F2F7] text-left transition-transform active:scale-[0.99] dark:bg-[#2C2C2E]"
+              className="group relative block min-h-[140px] w-full overflow-hidden rounded-2xl bg-[#F2F2F7] text-left transition-transform active:scale-[0.99] dark:bg-[#111113]"
             >
               <img
                 src={item.url}
                 alt={`${label} ${idx + 1}: ${getBasename(item.path)}`}
                 referrerPolicy="no-referrer"
-                className="max-h-[360px] w-full object-contain bg-[#F2F2F7] dark:bg-[#111113]"
+                decoding="async"
+                onError={() => handleImgError(item.path)}
+                className="block h-auto min-h-[120px] max-h-[420px] w-full object-contain bg-[#F2F2F7] animate-fade-in dark:bg-[#111113]"
               />
               <span className="absolute bottom-2.5 right-2.5 flex items-center gap-1 rounded-lg bg-black/65 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md opacity-90 transition-opacity group-hover:opacity-100">
                 <ZoomIn className="h-3.5 w-3.5" />

@@ -97,7 +97,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       if (q) {
         const p = progressMap.get(item.id);
         const haystack =
-          `${item.id} ${item.chapter} ${item.question} ${Object.values(item.options).join(' ')} ${item.explanation ?? ''} ${p?.note ?? ''}`.toLowerCase();
+          `${item.id} ${item.chapter} ${item.subsection ?? ''} ${item.question} ${Object.values(item.options).join(' ')} ${item.explanation ?? ''} ${p?.note ?? ''}`.toLowerCase();
         if (!haystack.includes(q)) continue;
       }
       matched.push(item);
@@ -273,6 +273,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
                       {q.id} · {q.chapter}
+                      {q.subsection ? ` › ${q.subsection}` : ''}
                     </p>
                     <p className="mt-0.5 line-clamp-2 text-sm text-[#1C1C1E] dark:text-[#F5F5F7]">
                       {q.question}
@@ -361,6 +362,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
                     {new Date(ex.completedAt).toLocaleDateString()} · {ex.correct}/{ex.total} correct ·{' '}
                     {Math.floor(ex.durationSeconds / 60)}m {ex.durationSeconds % 60}s
+                    {ex.efficiency !== undefined ? ` · ${ex.efficiency}% eff` : ''}
                   </p>
                 </div>
                 <span
@@ -531,6 +533,7 @@ const QuestionSubList: React.FC<{
             <div className="min-w-0 flex-1">
               <p className="text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
                 {q.id} · {q.chapter}
+                {q.subsection ? ` › ${q.subsection}` : ''}
               </p>
               <p className="mt-0.5 line-clamp-2 text-sm text-[#1C1C1E] dark:text-[#F5F5F7]">
                 {q.question}

@@ -209,6 +209,31 @@
   }
 }
 
+@keyframes optionShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+  88% { transform: translateX(2px); }
+}
+
+@keyframes correctPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.022); }
+  100% { transform: scale(1); }
+}
+
+@keyframes confettiFall {
+  0% {
+    transform: translateY(-10px) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(190px) rotate(520deg);
+    opacity: 0;
+  }
+}
+
 .animate-sheet-up {
   animation: sheetSlideUp 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -225,11 +250,33 @@
   animation: popIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.animate-option-shake {
+  animation: optionShake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.animate-correct-pop {
+  animation: correctPop 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.confetti-piece {
+  position: absolute;
+  top: 0;
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  animation: confettiFall 1.35s cubic-bezier(0.15, 0.65, 0.35, 1) forwards;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
   .animate-fade-in,
   .animate-question-in,
-  .animate-pop-in {
+  .animate-pop-in,
+  .animate-option-shake,
+  .animate-correct-pop,
+  .confetti-piece {
     animation: none;
   }
 }
+

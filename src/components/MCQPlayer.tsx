@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -7,11 +7,14 @@ import {
   ChevronRight,
   Clock,
   Eye,
+  FolderPlus,
   Grid3x3,
   Info,
   RotateCcw,
   StickyNote,
   Strikethrough,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,24 +25,53 @@ import type {
   StoredQuestion,
 } from '../types';
 import { getUniqueWhyWrong, parseExplanationBlocks } from '../lib/textFormat';
+import { computeQuestionWeight } from '../lib/equation';
+import {
+  playCorrectSound,
+  playFinishSound,
+  playFlagSound,
+  playNavigateSound,
+  playTapSound,
+  playWrongSound,
+} from '../lib/sound';
 import { ImageGallery } from './ImageGallery';
+
+interface SessionFinishSummary {
+  correct: number;
+  answered: number;
+  total: number;
+  accuracy: number;
+  efficiency: number;
+  durationSeconds: number;
+}
 
 interface MCQPlayerProps {
   deckId: string;
   session: ActiveSession;
   questionsById: Map<string, StoredQuestion>;
   progressMap: Map<string, QuestionProgress>;
+  allSubsections: string[];
   fontSize: FontSizePref;
+  soundEnabled: boolean;
   imageVersion: number;
   onExit: () => void;
+  onToggleSound: () => void;
   onChangeIndex: (idx: number) => void;
   onAnswerStudy: (question: StoredQuestion, option: string) => void;
   onResetQuestion: (question: StoredQuestion) => void;
   onSetConfidence: (question: StoredQuestion, confidence: 'again' | 'hard' | 'good') => void;
   onAnswerExam: (questionId: string, option: string) => void;
-  onSubmitExam: () => void;
+  onSubmitExam: (efficiency: number) => void;
+  onFinishStudySession: (summary: SessionFinishSummary) => void;
+  onRequeueEquation?: (
+    questionId: string,
+    wrongCount: number,
+    isCorrect: boolean,
+    newStreak: number
+  ) => number | null;
   onToggleFlag: (question: StoredQuestion) => void;
   onSaveNote: (question: StoredQuestion, note: string) => void;
+  onUpdateSubsection: (question: StoredQuestion, subsection: string) => Promise<void>;
   onAttachImages: () => void;
 }
 
@@ -57,73 +89,221 @@ function deterministicShuffle<T>(items: T[], seedText: string): T[] {
   return copy;
 }
 
+function computeEfficiency(
+  correct: number,
+  answered: number,
+  total: number,
+  durationSeconds: number
+): number {
+  if (answered <= 0 || total <= 0) return 0;
+  const accuracyRatio = correct / answered;
+  const completionRatio = answered / total;
+  const avgSec = durationSeconds / answered;
+  const speedScore = avgSec <= 45 ? 1 : Math.max(0.25, 1 - (avgSec - 45) / 150);
+  return Math.round((accuracyRatio * 0.65 + speedScore * 0.2 + completionRatio * 0.15) * 100);
+}
+
+const CONFETTI_PIECES = [
+  { left: '6%', color: '#007AFF', delay: '0ms', rotate: '-18deg' },
+  { left: '12%', color: '#34C759', delay: '90ms', rotate: '22deg' },
+  { left: '19%', color: '#FF9500', delay: '40ms', rotate: '-10deg' },
+  { left: '25%', color: '#AF52DE', delay: '140ms', rotate: '35deg' },
+  { left: '32%', color: '#FF3B30', delay: '20ms', rotate: '-25deg' },
+  { left: '39%', color: '#5AC8FA', delay: '110ms', rotate: '14deg' },
+  { left: '46%', color: '#FFCC00', delay: '60ms', rotate: '-14deg' },
+  { left: '53%', color: '#34C759', delay: '130ms', rotate: '28deg' },
+  { left: '60%', color: '#007AFF', delay: '30ms', rotate: '-22deg' },
+  { left: '67%', color: '#FF2D55', delay: '100ms', rotate: '18deg' },
+  { left: '74%', color: '#FF9500', delay: '50ms', rotate: '-30deg' },
+  { left: '81%', color: '#AF52DE', delay: '150ms', rotate: '12deg' },
+  { left: '87%', color: '#5AC8FA', delay: '70ms', rotate: '-16deg' },
+  { left: '93%', color: '#FFCC00', delay: '120ms', rotate: '25deg' },
+  { left: '15%', color: '#FF2D55', delay: '180ms', rotate: '-8deg' },
+  { left: '78%', color: '#34C759', delay: '170ms', rotate: '20deg' },
+];
+
 export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   deckId,
   session,
   questionsById,
   progressMap,
+  allSubsections,
   fontSize,
+  soundEnabled,
   imageVersion,
   onExit,
+  onToggleSound,
   onChangeIndex,
   onAnswerStudy,
   onResetQuestion,
   onSetConfidence,
   onAnswerExam,
   onSubmitExam,
+  onFinishStudySession,
+  onRequeueEquation,
   onToggleFlag,
   onSaveNote,
+  onUpdateSubsection,
   onAttachImages,
 }) => {
   const [showNavigator, setShowNavigator] = useState(false);
   const [navFilter, setNavFilter] = useState<'all' | 'unanswered' | 'incorrect' | 'flagged'>('all');
-  const [showExamSummary, setShowExamSummary] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+  const [ringAnimated, setRingAnimated] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
+  const [subEditorOpen, setSubEditorOpen] = useState(false);
+  const [subDraft, setSubDraft] = useState('');
+  const [subSaving, setSubSaving] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [forceShowExplanation, setForceShowExplanation] = useState(false);
   const [eliminatedMap, setEliminatedMap] = useState<Record<string, string[]>>({});
   const [autoSubmitted, setAutoSubmitted] = useState(false);
+  const [frozenDurationSec, setFrozenDurationSec] = useState<number | null>(null);
+  const [answerFeedback, setAnswerFeedback] = useState<{
+    qId: string;
+    option: string;
+    isCorrect: boolean;
+    nonce: number;
+  } | null>(null);
+  const [equationSlotAnswers, setEquationSlotAnswers] = useState<Record<number, string>>({});
+  const [equationBanner, setEquationBanner] = useState<string | null>(null);
+  const lastSavedStudyKeyRef = useRef<string>('');
 
   const qId = session.questionIds[session.currentIndex];
   const question = questionsById.get(qId);
   const progress = question ? progressMap.get(question.id) : undefined;
 
   const isExam = session.mode === 'exam';
+  const isEquation = session.mode === 'equation';
   const examSubmitted = Boolean(session.submittedAt);
   const timeLimitSec = session.timeLimitSeconds;
 
-  // Timer for active exam (counts up or down if timeLimitSeconds is set)
+  const computeSessionMetrics = (overrideDuration?: number) => {
+    const total = session.questionIds.length;
+    const durationSeconds = Math.max(
+      1,
+      overrideDuration ??
+        session.durationSeconds ??
+        frozenDurationSec ??
+        Math.floor((Date.now() - session.startedAt) / 1000)
+    );
+
+    let answered = 0;
+    let correct = 0;
+    let currentStreak = 0;
+    let bestStreak = 0;
+    const missedIds: string[] = [];
+    const groupMap = new Map<string, { label: string; correct: number; answered: number; total: number }>();
+
+    for (let idx = 0; idx < session.questionIds.length; idx++) {
+      const id = session.questionIds[idx];
+      const q = questionsById.get(id);
+      if (!q) continue;
+      const ans = isExam
+        ? session.examAnswers[id]
+        : isEquation
+          ? equationSlotAnswers[idx]
+          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[id]);
+
+      const groupLabel = q.subsection ? `${q.chapter} › ${q.subsection}` : q.chapter;
+      const g = groupMap.get(groupLabel) ?? { label: groupLabel, correct: 0, answered: 0, total: 0 };
+      g.total += 1;
+
+      if (ans) {
+        answered += 1;
+        g.answered += 1;
+        if (ans === q.correct_answer) {
+          correct += 1;
+          g.correct += 1;
+          currentStreak += 1;
+          if (currentStreak > bestStreak) bestStreak = currentStreak;
+        } else {
+          missedIds.push(id);
+          currentStreak = 0;
+        }
+      } else {
+        currentStreak = 0;
+      }
+      groupMap.set(groupLabel, g);
+    }
+
+    const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const answeredAccuracy = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+    const efficiency = computeEfficiency(correct, answered, total, durationSeconds);
+    const avgSec = answered > 0 ? Math.round(durationSeconds / answered) : 0;
+    const breakdown = Array.from(groupMap.values())
+      .filter((g) => g.answered > 0 || groupMap.size <= 8)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8);
+
+    return {
+      total,
+      answered,
+      correct,
+      missedIds,
+      accuracy,
+      answeredAccuracy,
+      efficiency,
+      avgSec,
+      bestStreak,
+      durationSeconds,
+      breakdown,
+    };
+  };
+
+  // Timer for active session (exam countdown/elapsed & study elapsed)
   useEffect(() => {
-    if (!isExam || examSubmitted) return;
+    if (examSubmitted) return;
     const tick = () => {
       const elapsed = Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000));
       setElapsedSec(elapsed);
-      if (timeLimitSec && elapsed >= timeLimitSec && !autoSubmitted) {
+      if (isExam && timeLimitSec && elapsed >= timeLimitSec && !autoSubmitted) {
         setAutoSubmitted(true);
-        onSubmitExam();
-        setShowExamSummary(true);
+        const m = computeSessionMetrics(elapsed);
+        setFrozenDurationSec(elapsed);
+        onSubmitExam(m.efficiency);
+        playFinishSound(soundEnabled, m.accuracy);
+        setShowSummary(true);
       }
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [isExam, examSubmitted, session.startedAt, timeLimitSec, autoSubmitted, onSubmitExam]);
+  }, [isExam, examSubmitted, session.startedAt, timeLimitSec, autoSubmitted]);
+
+  // Animate score ring smoothly after summary opens
+  useEffect(() => {
+    if (!showSummary) {
+      setRingAnimated(false);
+      return;
+    }
+    const raf = requestAnimationFrame(() => setRingAnimated(true));
+    return () => cancelAnimationFrame(raf);
+  }, [showSummary]);
 
   // Reset per-question UI state
   useEffect(() => {
     setNoteDraft(progress?.note ?? '');
     setNoteOpen(Boolean(progress?.note));
+    setSubDraft(question?.subsection ?? '');
+    setSubEditorOpen(false);
     setForceShowExplanation(false);
+    setEquationBanner(null);
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [qId]);
+  }, [qId, session.currentIndex]);
 
-  const selectedOption = isExam ? session.examAnswers[qId] : progress?.selectedOption;
+  const selectedOption = isExam
+    ? session.examAnswers[qId]
+    : isEquation
+      ? equationSlotAnswers[session.currentIndex]
+      : progress?.selectedOption;
   const isRevealed = isExam ? examSubmitted : Boolean(selectedOption) || forceShowExplanation;
   const isFlagged = isExam
     ? Boolean(session.examFlags[qId] ?? progress?.flagged)
     : Boolean(progress?.flagged);
   const eliminatedForQ = eliminatedMap[qId] ?? [];
+  const equationInfo = isEquation ? computeQuestionWeight(progress) : null;
 
   const optionEntries = useMemo(() => {
     if (!question) return [];
@@ -151,23 +331,122 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     [question]
   );
 
+  const handleSelectOption = (optKey: string) => {
+    if (!question) return;
+    if (isExam) {
+      if (!examSubmitted) {
+        playTapSound(soundEnabled);
+        onAnswerExam(question.id, optKey);
+      }
+      return;
+    }
+    if (!selectedOption) {
+      const isCorrect = optKey === question.correct_answer;
+      setAnswerFeedback({ qId: question.id, option: optKey, isCorrect, nonce: Date.now() });
+      if (isCorrect) playCorrectSound(soundEnabled);
+      else playWrongSound(soundEnabled);
+
+      if (isEquation) {
+        setEquationSlotAnswers((prev) => ({ ...prev, [session.currentIndex]: optKey }));
+        const prevWrong = progress?.wrongCount ?? (progress?.selectedOption && progress.isCorrect === false ? 1 : 0);
+        const prevStreak = progress?.streak ?? (progress?.isCorrect ? 1 : 0);
+        const nextWrong = isCorrect ? prevWrong : prevWrong + 1;
+        const nextStreak = isCorrect ? prevStreak + 1 : 0;
+
+        const gap = onRequeueEquation?.(question.id, nextWrong, isCorrect, nextStreak) ?? null;
+        if (!isCorrect) {
+          setEquationBanner(
+            gap ? `Boosted · returns randomly in ~${gap} Qs` : 'Boosted · high priority'
+          );
+        } else if (nextStreak >= 2) {
+          setEquationBanner('Balanced · 2+ right in a row (shown less often)');
+        } else if (nextWrong > 0) {
+          setEquationBanner(
+            gap
+              ? `1/2 right · 1 more to balance (back in ~${gap} Qs)`
+              : '1/2 right · 1 more to balance'
+          );
+        } else {
+          setEquationBanner('1/2 right · steady');
+        }
+      }
+      onAnswerStudy(question, optKey);
+    }
+  };
+
+  const handleNavigate = (nextIdx: number) => {
+    if (nextIdx < 0 || nextIdx >= session.questionIds.length || nextIdx === session.currentIndex) {
+      return;
+    }
+    playNavigateSound(soundEnabled);
+    onChangeIndex(nextIdx);
+  };
+
+  const handleToggleFlagWithSound = () => {
+    if (!question) return;
+    playFlagSound(soundEnabled);
+    onToggleFlag(question);
+  };
+
+  const handleFinishClick = () => {
+    const nowElapsed = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
+    const m = computeSessionMetrics(examSubmitted ? session.durationSeconds : nowElapsed);
+    if (isExam && !examSubmitted) {
+      setFrozenDurationSec(nowElapsed);
+      onSubmitExam(m.efficiency);
+    } else if (!isExam && m.answered > 0) {
+      setFrozenDurationSec(nowElapsed);
+      const saveKey = `${session.id}:${m.answered}:${m.correct}`;
+      if (lastSavedStudyKeyRef.current !== saveKey) {
+        lastSavedStudyKeyRef.current = saveKey;
+        onFinishStudySession({
+          correct: m.correct,
+          answered: m.answered,
+          total: m.total,
+          accuracy: m.accuracy,
+          efficiency: m.efficiency,
+          durationSeconds: nowElapsed,
+        });
+      }
+    }
+    playFinishSound(soundEnabled, m.accuracy);
+    setShowSummary(true);
+  };
+
+  const handleSaveSubsection = async (val: string) => {
+    if (!question) return;
+    setSubSaving(true);
+    try {
+      await onUpdateSubsection(question, val.trim());
+      setSubDraft(val.trim());
+      setSubEditorOpen(false);
+      playTapSound(soundEnabled);
+    } finally {
+      setSubSaving(false);
+    }
+  };
+
   // Keyboard shortcuts (A–F, 1–6, arrows, Space/Enter next, F flag, E explain, N note, R retry)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return;
-      if (!question || showNavigator || showExamSummary) return;
+      if (!question || showNavigator || showSummary) return;
 
       const key = e.key.toLowerCase();
       if (key === 'arrowright' && session.currentIndex < session.questionIds.length - 1) {
-        onChangeIndex(session.currentIndex + 1);
+        handleNavigate(session.currentIndex + 1);
       } else if (key === 'arrowleft' && session.currentIndex > 0) {
-        onChangeIndex(session.currentIndex - 1);
-      } else if ((key === ' ' || key === 'enter') && isRevealed && session.currentIndex < session.questionIds.length - 1) {
+        handleNavigate(session.currentIndex - 1);
+      } else if (
+        (key === ' ' || key === 'enter') &&
+        isRevealed &&
+        session.currentIndex < session.questionIds.length - 1
+      ) {
         e.preventDefault();
-        onChangeIndex(session.currentIndex + 1);
+        handleNavigate(session.currentIndex + 1);
       } else if (key === 'f') {
-        onToggleFlag(question);
+        handleToggleFlagWithSound();
       } else if (key === 'n') {
         setNoteOpen((v) => !v);
       } else if (key === 'r' && !isExam && selectedOption) {
@@ -184,8 +463,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           if (question.options[upper] !== undefined) chosen = upper;
         }
         if (chosen) {
-          if (isExam && !examSubmitted) onAnswerExam(question.id, chosen);
-          else if (!isExam && !selectedOption) onAnswerStudy(question, chosen);
+          handleSelectOption(chosen);
         }
       }
     };
@@ -201,12 +479,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     isRevealed,
     selectedOption,
     showNavigator,
-    showExamSummary,
-    onChangeIndex,
-    onToggleFlag,
-    onResetQuestion,
-    onAnswerExam,
-    onAnswerStudy,
+    showSummary,
+    soundEnabled,
   ]);
 
   if (!question) {
@@ -238,17 +512,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         ? 'text-[14px] leading-snug'
         : 'text-[15px] leading-snug';
 
-  const handleSelectOption = (optKey: string) => {
-    if (isExam) {
-      if (!examSubmitted) onAnswerExam(question.id, optKey);
-      return;
-    }
-    if (!selectedOption) {
-      onAnswerStudy(question, optKey);
-    }
-  };
-
   const toggleEliminate = (optKey: string) => {
+    playTapSound(soundEnabled);
     setEliminatedMap((prev) => {
       const list = prev[qId] ?? [];
       const next = list.includes(optKey)
@@ -256,11 +521,6 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         : [...list, optKey];
       return { ...prev, [qId]: next };
     });
-  };
-
-  const handleSubmitExamConfirm = () => {
-    onSubmitExam();
-    setShowExamSummary(true);
   };
 
   const formatTimer = (sec: number) => {
@@ -272,13 +532,15 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
   const remainingSec = timeLimitSec ? Math.max(0, timeLimitSec - elapsedSec) : null;
   const lowTime = remainingSec !== null && remainingSec <= 120;
-
+  const isLastQuestion = session.currentIndex >= session.questionIds.length - 1;
   const examAnsweredCount = Object.keys(session.examAnswers).length;
-  const examCorrectCount = session.questionIds.reduce((acc, id) => {
-    const q = questionsById.get(id);
-    if (q && session.examAnswers[id] === q.correct_answer) return acc + 1;
-    return acc;
-  }, 0);
+  const summaryStats = showSummary ? computeSessionMetrics() : null;
+
+  const ringRadius = 46;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = summaryStats
+    ? ringCircumference * (1 - (ringAnimated ? summaryStats.accuracy / 100 : 0))
+    : ringCircumference;
 
   return (
     <div className="relative flex min-h-[100dvh] flex-col">
@@ -311,6 +573,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     : formatTimer(elapsedSec)}{' '}
                   · {examAnsweredCount} answered
                 </span>
+              ) : isEquation ? (
+                `Equation · ${question.chapter}`
+              ) : question.subsection ? (
+                `${question.chapter} › ${question.subsection}`
               ) : (
                 question.chapter
               )}
@@ -320,7 +586,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
-              onClick={() => onToggleFlag(question)}
+              onClick={handleToggleFlagWithSound}
               aria-label={isFlagged ? 'Remove flag' : 'Flag question'}
               className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
                 isFlagged
@@ -365,12 +631,25 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             }`}
           >
             <article className="ios-card p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-3 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
-                <span className="truncate font-medium">
-                  {question.id} · {question.chapter}
-                  {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
-                </span>
-                {!isExam && selectedOption && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                  <span className="truncate font-medium">
+                    {question.id} · {question.chapter}
+                    {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubDraft(question.subsection ?? '');
+                      setSubEditorOpen((v) => !v);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-[#007AFF] hover:underline whitespace-nowrap dark:text-[#409CFF]"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    <span>{question.subsection ? question.subsection : 'Subsection'}</span>
+                  </button>
+                </div>
+                {!isExam && !isEquation && selectedOption && (
                   <button
                     type="button"
                     onClick={() => onResetQuestion(question)}
@@ -380,7 +659,74 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     Retry
                   </button>
                 )}
+                {isEquation && equationInfo && (
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                      equationInfo.stage === 'priority'
+                        ? 'text-[#D93025] dark:text-[#FF453A]'
+                        : equationInfo.stage === 'cooled'
+                          ? 'text-[#1E8E3E] dark:text-[#30D158]'
+                          : 'text-[#007AFF] dark:text-[#409CFF]'
+                    }`}
+                  >
+                    {equationBanner ?? equationInfo.label}
+                  </span>
+                )}
               </div>
+
+              {/* Inline Subsection Editor */}
+              {subEditorOpen && (
+                <div className="mt-3 rounded-xl bg-[#F2F2F7] p-3 animate-fade-in dark:bg-[#2C2C2E]">
+                  <label className="block text-[11px] font-semibold text-[#636366] dark:text-[#AEAEB2]">
+                    Assign subsection for {question.id}
+                  </label>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      type="text"
+                      value={subDraft}
+                      onChange={(e) => setSubDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveSubsection(subDraft);
+                        if (e.key === 'Escape') setSubEditorOpen(false);
+                      }}
+                      placeholder="e.g., Trauma, Hernia, Endocrine"
+                      className="min-h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 text-xs text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#1C1C1E] dark:text-[#F5F5F7]"
+                    />
+                    <button
+                      type="button"
+                      disabled={subSaving}
+                      onClick={() => handleSaveSubsection(subDraft)}
+                      className="min-h-[38px] rounded-lg bg-[#007AFF] px-3 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50 dark:bg-[#0A84FF]"
+                    >
+                      Save
+                    </button>
+                    {question.subsection && (
+                      <button
+                        type="button"
+                        disabled={subSaving}
+                        onClick={() => handleSaveSubsection('')}
+                        className="min-h-[38px] rounded-lg bg-[#767680]/15 px-2.5 text-xs font-semibold text-[#5C5C60] whitespace-nowrap dark:bg-[#3A3A3C] dark:text-[#E5E5EA]"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {allSubsections.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {allSubsections.slice(0, 12).map((sub) => (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => handleSaveSubsection(sub)}
+                          className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-[#1C1C1E] hover:bg-[#007AFF]/10 hover:text-[#007AFF] dark:bg-[#1C1C1E] dark:text-[#E5E5EA]"
+                        >
+                          {sub}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <p
                 className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}
@@ -417,6 +763,16 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 const isSelected = selectedOption === key;
                 const isCorrectKey = key === question.correct_answer;
                 const isEliminated = eliminatedForQ.includes(key) && !isRevealed;
+                const isAnimatedPick =
+                  !isExam &&
+                  answerFeedback &&
+                  answerFeedback.qId === question.id &&
+                  answerFeedback.option === key;
+                const feedbackAnimClass = isAnimatedPick
+                  ? answerFeedback.isCorrect
+                    ? 'animate-correct-pop'
+                    : 'animate-option-shake'
+                  : '';
 
                 let containerStyle =
                   'bg-white/95 hover:bg-white shadow-[var(--card-shadow)] border border-white/80 dark:bg-[#1C1C1E]/92 dark:hover:bg-[#2C2C2E] dark:border-white/9';
@@ -454,8 +810,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
                 return (
                   <div
-                    key={key}
-                    className={`flex items-stretch gap-1 rounded-2xl transition-all duration-150 ${containerStyle} ${
+                    key={isAnimatedPick ? `${key}-${answerFeedback.nonce}` : key}
+                    className={`flex items-stretch gap-1 rounded-2xl transition-all duration-150 ${containerStyle} ${feedbackAnimClass} ${
                       isEliminated ? 'opacity-50' : ''
                     }`}
                   >
@@ -537,7 +893,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                       <button
                         key={val}
                         type="button"
-                        onClick={() => onSetConfidence(question, val)}
+                        onClick={() => {
+                          playTapSound(soundEnabled);
+                          onSetConfidence(question, val);
+                        }}
                         className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all ${
                           isActive
                             ? `${activeCls} ring-1 ring-current`
@@ -572,24 +931,6 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 <StickyNote className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#409CFF]" />
                 {progress?.note ? 'Edit Note' : 'Add Note'}
               </button>
-              {isExam && !examSubmitted && (
-                <button
-                  type="button"
-                  onClick={handleSubmitExamConfirm}
-                  className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white hover:bg-[#0066D6] dark:bg-[#0A84FF]"
-                >
-                  Submit Exam ({examAnsweredCount}/{session.questionIds.length})
-                </button>
-              )}
-              {isExam && examSubmitted && (
-                <button
-                  type="button"
-                  onClick={() => setShowExamSummary(true)}
-                  className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#007AFF]/10 px-4 text-xs font-semibold text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]"
-                >
-                  View Exam Score ({examCorrectCount}/{session.questionIds.length})
-                </button>
-              )}
             </div>
 
             {/* Personal Note Editor */}
@@ -709,34 +1050,47 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
       {/* Floating Liquid Glass Bottom Action Dock */}
       <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-        <div className="ios-glass-dock pointer-events-auto mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-3 rounded-[26px] px-2 sm:px-3">
+        <div className="ios-glass-dock pointer-events-auto mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-2 rounded-[26px] px-2 sm:gap-3 sm:px-3">
           <button
             type="button"
             disabled={session.currentIndex === 0}
-            onClick={() => onChangeIndex(session.currentIndex - 1)}
-            className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-[18px] bg-[#767680]/10 px-4 text-sm font-semibold text-[#1C1C1E] transition-all hover:bg-[#767680]/16 active:scale-[0.97] disabled:opacity-35 whitespace-nowrap dark:bg-white/10 dark:text-[#F5F5F7]"
+            onClick={() => handleNavigate(session.currentIndex - 1)}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-[18px] bg-[#767680]/10 px-3.5 text-sm font-semibold text-[#1C1C1E] transition-all hover:bg-[#767680]/16 active:scale-[0.97] disabled:opacity-35 whitespace-nowrap sm:px-4 dark:bg-white/10 dark:text-[#F5F5F7]"
           >
             <ChevronLeft className="h-4 w-4" />
-            <span>Previous</span>
+            <span>Prev</span>
           </button>
 
-          <span className="hidden text-xs text-[#5C5C60] sm:inline dark:text-[#AEAEB2]">
-            A–E select · Enter next · F flag · N note · R retry
-          </span>
+          {!isLastQuestion && (
+            <button
+              type="button"
+              onClick={handleFinishClick}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-[18px] bg-[#34C759]/12 px-4 text-sm font-semibold text-[#1E8E3E] transition-all hover:bg-[#34C759]/20 active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{examSubmitted ? 'Score' : 'Finish'}</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            disabled={session.currentIndex >= session.questionIds.length - 1}
-            onClick={() => {
-              if (session.currentIndex < session.questionIds.length - 1) {
-                onChangeIndex(session.currentIndex + 1);
-              }
-            }}
-            className="inline-flex min-h-[42px] min-w-[116px] items-center justify-center gap-1 rounded-[18px] bg-[#007AFF] px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.97] disabled:opacity-35 whitespace-nowrap dark:bg-[#0A84FF]"
-          >
-            <span>Next</span>
-            <ChevronRight className="h-4 w-4" />
-          </button>
+          {isLastQuestion ? (
+            <button
+              type="button"
+              onClick={handleFinishClick}
+              className="inline-flex min-h-[42px] min-w-[116px] items-center justify-center gap-1.5 rounded-[18px] bg-[#1E8E3E] px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(30,142,62,0.55)] transition-all hover:bg-[#197834] active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158] dark:text-black"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{examSubmitted ? 'View Score' : 'Finish'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleNavigate(session.currentIndex + 1)}
+              className="inline-flex min-h-[42px] min-w-[104px] items-center justify-center gap-1 rounded-[18px] bg-[#007AFF] px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.97] whitespace-nowrap sm:min-w-[116px] sm:px-5 dark:bg-[#0A84FF]"
+            >
+              <span>Next</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </footer>
 
@@ -755,10 +1109,23 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           >
             <div className="shrink-0 border-b ios-separator px-5 pt-3 pb-4">
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="truncate text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
                   {session.title}
                 </h2>
+                <button
+                  type="button"
+                  onClick={onToggleSound}
+                  aria-label={soundEnabled ? 'Mute sounds' : 'Enable sounds'}
+                  title={soundEnabled ? 'Sound on' : 'Sound muted'}
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
+                    soundEnabled
+                      ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
+                      : 'bg-[#E5E5EA] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowNavigator(false)}
@@ -797,8 +1164,12 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               {session.questionIds.map((id, idx) => {
                 const p = progressMap.get(id);
                 const q = questionsById.get(id);
-                const ans = isExam ? session.examAnswers[id] : p?.selectedOption;
-                const corr = isExam
+                const ans = isExam
+                  ? session.examAnswers[id]
+                  : isEquation
+                    ? equationSlotAnswers[idx]
+                    : p?.selectedOption;
+                const corr = isExam || isEquation
                   ? ans !== undefined && q?.correct_answer === ans
                   : p?.isCorrect;
                 const flag = isExam
@@ -824,10 +1195,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 const isCurrent = idx === session.currentIndex;
                 return (
                   <button
-                    key={id}
+                    key={`${id}-${idx}`}
                     type="button"
                     onClick={() => {
-                      onChangeIndex(idx);
+                      handleNavigate(idx);
                       setShowNavigator(false);
                     }}
                     className={`relative flex h-11 items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-transform active:scale-95 ${tileClass} ${
@@ -846,66 +1217,189 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         </div>
       )}
 
-      {/* Exam Results Summary Sheet */}
-      {showExamSummary && (
+      {/* Unified Session Complete Summary Sheet */}
+      {showSummary && summaryStats && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4 animate-fade-in"
-          onClick={() => setShowExamSummary(false)}
+          onClick={() => setShowSummary(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Exam results"
-            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            aria-label="Session results"
+            className="relative max-h-[90dvh] w-full max-w-md overflow-hidden overflow-y-auto rounded-t-[28px] bg-white p-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
-            <h2 className="text-xl font-bold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
-              Exam Complete
-            </h2>
-            <p className="mt-1 text-sm text-[#636366] dark:text-[#AEAEB2]">
-              Time elapsed: {formatTimer(session.durationSeconds ?? elapsedSec)}
-            </p>
+            {summaryStats.accuracy >= 70 && (
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-44 overflow-hidden" aria-hidden="true">
+                {CONFETTI_PIECES.map((piece, idx) => (
+                  <span
+                    key={idx}
+                    className="confetti-piece"
+                    style={{
+                      left: piece.left,
+                      backgroundColor: piece.color,
+                      animationDelay: piece.delay,
+                      transform: `rotate(${piece.rotate})`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
-            <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl bg-[#F2F2F7] p-4 text-center dark:bg-[#2C2C2E]">
-              <div>
-                <p className="text-2xl font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
-                  {Math.round((examCorrectCount / session.questionIds.length) * 100)}%
-                </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Score</p>
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
+
+            <div className="relative flex flex-col items-center text-center">
+              <div className="relative flex h-28 w-28 items-center justify-center">
+                <svg className="-rotate-90 h-28 w-28" viewBox="0 0 108 108">
+                  <circle
+                    cx="54"
+                    cy="54"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="9"
+                    className="text-[#E5E5EA] dark:text-[#2C2C2E]"
+                  />
+                  <circle
+                    cx="54"
+                    cy="54"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="9"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringOffset}
+                    className={`transition-[stroke-dashoffset] duration-700 ease-out ${
+                      summaryStats.accuracy >= 75
+                        ? 'text-[#1E8E3E] dark:text-[#30D158]'
+                        : summaryStats.accuracy >= 50
+                          ? 'text-[#FF9500] dark:text-[#FF9F0A]'
+                          : 'text-[#D93025] dark:text-[#FF453A]'
+                    }`}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-2xl font-bold tracking-tight text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                    {summaryStats.accuracy}%
+                  </span>
+                  <span className="text-[11px] font-medium text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    {summaryStats.correct}/{summaryStats.total}
+                  </span>
+                </div>
               </div>
-              <div>
-                <p className="text-2xl font-bold text-[#1E8E3E] tabular-nums dark:text-[#30D158]">
-                  {examCorrectCount}
+
+              <h2 className="mt-3 text-xl font-bold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
+                {summaryStats.accuracy >= 85
+                  ? 'Outstanding Session'
+                  : summaryStats.accuracy >= 70
+                    ? 'Great Progress'
+                    : isExam
+                      ? 'Exam Complete'
+                      : 'Session Summary'}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                {session.title} · {formatTimer(summaryStats.durationSeconds)}
+              </p>
+            </div>
+
+            {/* Key Score & Efficiency Grid */}
+            <div className="mt-5 grid grid-cols-3 gap-2.5">
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#007AFF] tabular-nums dark:text-[#409CFF]">
+                  {summaryStats.efficiency}%
                 </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Correct</p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Efficiency</p>
               </div>
-              <div>
-                <p className="text-2xl font-bold text-[#D93025] tabular-nums dark:text-[#FF453A]">
-                  {session.questionIds.length - examCorrectCount}
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#1E8E3E] tabular-nums dark:text-[#30D158]">
+                  {summaryStats.answered > 0 ? `${summaryStats.answeredAccuracy}%` : '—'}
                 </p>
-                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Missed</p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Accuracy</p>
+              </div>
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                  {summaryStats.avgSec > 0 ? `${summaryStats.avgSec}s` : '—'}
+                </p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Avg / Q</p>
+              </div>
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                  {summaryStats.answered}/{summaryStats.total}
+                </p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Answered</p>
+              </div>
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                  {summaryStats.bestStreak}
+                </p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Best Streak</p>
+              </div>
+              <div className="rounded-2xl bg-[#F2F2F7] p-3 text-center dark:bg-[#2C2C2E]">
+                <p className="text-lg font-bold text-[#D93025] tabular-nums dark:text-[#FF453A]">
+                  {summaryStats.missedIds.length}
+                </p>
+                <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Missed</p>
               </div>
             </div>
 
-            <div className="mt-6 flex flex-col gap-2.5">
+            {/* Chapter / Subsection Breakdown */}
+            {summaryStats.breakdown.length > 0 && (
+              <div className="mt-4 rounded-2xl bg-[#F2F2F7]/80 p-3.5 dark:bg-[#2C2C2E]/80">
+                <p className="text-[11px] font-semibold text-[#636366] dark:text-[#AEAEB2]">
+                  Section breakdown
+                </p>
+                <div className="mt-2 space-y-1.5">
+                  {summaryStats.breakdown.map((row) => {
+                    const pct = row.answered > 0 ? Math.round((row.correct / row.answered) * 100) : 0;
+                    return (
+                      <div key={row.label} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-[#1C1C1E] dark:text-[#F5F5F7]">
+                          {row.label}
+                        </span>
+                        <span className="shrink-0 font-semibold tabular-nums text-[#5C5C60] dark:text-[#AEAEB2]">
+                          {row.correct}/{row.answered} ({pct}%)
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              {summaryStats.missedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstMissedIdx = session.questionIds.indexOf(summaryStats.missedIds[0]);
+                    setShowSummary(false);
+                    if (firstMissedIdx >= 0) handleNavigate(firstMissedIdx);
+                    setNavFilter('incorrect');
+                  }}
+                  className="min-h-[46px] w-full rounded-xl bg-[#D93025] text-sm font-semibold text-white hover:bg-[#B8251C] dark:bg-[#FF453A] dark:text-black"
+                >
+                  Review Missed ({summaryStats.missedIds.length})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
-                  setShowExamSummary(false);
-                  onChangeIndex(0);
+                  setShowSummary(false);
+                  handleNavigate(0);
                 }}
-                className="min-h-[48px] w-full rounded-xl bg-[#007AFF] text-sm font-semibold text-white dark:bg-[#0A84FF]"
+                className="min-h-[46px] w-full rounded-xl bg-[#007AFF] text-sm font-semibold text-white dark:bg-[#0A84FF]"
               >
                 Review All Explanations
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setShowExamSummary(false);
+                  setShowSummary(false);
                   onExit();
                 }}
-                className="min-h-[48px] w-full rounded-xl bg-[#F2F2F7] text-sm font-semibold text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+                className="min-h-[46px] w-full rounded-xl bg-[#F2F2F7] text-sm font-semibold text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
               >
                 Back to Library
               </button>
@@ -916,3 +1410,4 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     </div>
   );
 };
+

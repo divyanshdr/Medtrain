@@ -14,6 +14,7 @@ import {
   getDeckImagesForExport,
   getDeckProgress,
   getDeckQuestions,
+  getImageStem,
   normalizeImageKey,
   saveDeckMeta,
   saveImagesBatch,
@@ -498,12 +499,35 @@ function normalizeRawEntries(
   rawEntries.forEach(({ raw: r, inheritedChapter, sourceFile }, idx) => {
     const stem = extractStemText(r);
     const options = normalizeOptions(r);
-    const rawQImages = r.question_images ?? r.images ?? r.question_image ?? r.image;
-    const rawEImages = r.explanation_images ?? r.explanation_image ?? r.solution_images;
+    const rawQImages = [
+      r.question_images,
+      r.images,
+      r.question_image,
+      r.image,
+      r.question_figures,
+      r.figures,
+      r.img,
+      r.imgs,
+      r.image_url,
+      r.image_urls,
+      r.image_path,
+      r.image_paths,
+      r.media,
+      r.diagrams,
+      r.picture,
+    ].flatMap((v) => (Array.isArray(v) ? v : v !== undefined && v !== null ? [v] : []));
+    const rawEImages = [
+      r.explanation_images,
+      r.explanation_image,
+      r.solution_images,
+      r.explanation_figures,
+      r.ans_images,
+      r.answer_images,
+    ].flatMap((v) => (Array.isArray(v) ? v : v !== undefined && v !== null ? [v] : []));
 
     const provisionalId = String(r.id ?? r.qid ?? r.question_id ?? `Q${idx + 1}`).trim() || `Q${idx + 1}`;
-    const qImages = normalizeImageList(rawQImages, provisionalId, 'Q', embeddedImages);
-    const eImages = normalizeImageList(rawEImages, provisionalId, 'E', embeddedImages);
+    const qImages = Array.from(new Set(normalizeImageList(rawQImages, provisionalId, 'Q', embeddedImages)));
+    const eImages = Array.from(new Set(normalizeImageList(rawEImages, provisionalId, 'E', embeddedImages)));
 
     if (!stem && Object.keys(options).length === 0 && qImages.length === 0) {
       recordSkip('Missing stem, options, and image');
@@ -557,6 +581,16 @@ function normalizeRawEntries(
       inheritedChapter ||
       cleanChapterFromPath(sourceFile);
 
+    const subsectionCandidate =
+      (typeof r.subsection === 'string' && r.subsection.trim()) ||
+      (typeof r.sub_section === 'string' && r.sub_section.trim()) ||
+      (typeof r.subchapter === 'string' && r.subchapter.trim()) ||
+      (typeof r.sub_chapter === 'string' && r.sub_chapter.trim()) ||
+      (typeof r.subtopic === 'string' && r.subtopic.trim()) ||
+      (typeof r.sub_topic === 'string' && r.sub_topic.trim()) ||
+      (typeof r.category === 'string' && r.category.trim()) ||
+      undefined;
+
     const explanationRaw = r.explanation ?? r.rationale ?? r.solution ?? r.discussion;
     const numVal =
       typeof r.number === 'number'
@@ -568,6 +602,7 @@ function normalizeRawEntries(
     questions.push({
       id,
       chapter: chapterCandidate.trim() || 'General',
+      subsection: subsectionCandidate,
       number: numVal,
       pdf_page:
         typeof r.pdf_page === 'number'
@@ -628,13 +663,19 @@ function computeDeckStats(
       referencedSet.add(normalizeImageKey(img));
     }
   }
+  const availableStems = new Set<string>();
+  for (const k of availableKeys) {
+    if (!k.startsWith('__base__/')) availableStems.add(getImageStem(k));
+  }
   let matched = 0;
   for (const ref of referencedSet) {
     const base = getBasename(ref);
+    const stem = getImageStem(ref);
     if (
       availableKeys.has(ref) ||
       availableKeys.has(`__base__/${base}`) ||
-      availableKeys.has(base)
+      availableKeys.has(base) ||
+      availableStems.has(stem)
     ) {
       matched++;
     }
@@ -784,7 +825,10 @@ export async function importCompiledFiles(
       });
       const rawBlob = await entry.async('blob');
       const mimeType = guessMime(entry.name);
-      const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mimeType });
+      const typedBlob =
+        rawBlob.type && rawBlob.type.startsWith('image/')
+          ? rawBlob
+          : new Blob([rawBlob], { type: mimeType });
       images.push({
         path: stripCommonPrefix(entry.name),
         blob: typedBlob,
@@ -1023,7 +1067,10 @@ export async function attachImagesToDeck(
         const mimeType = guessMime(entries[i].name);
         images.push({
           path: stripCommonPrefix(entries[i].name),
-          blob: rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mimeType }),
+          blob:
+            rawBlob.type && rawBlob.type.startsWith('image/')
+              ? rawBlob
+              : new Blob([rawBlob], { type: mimeType }),
           mimeType,
         });
       }
@@ -1150,6 +1197,7 @@ export async function exportCompiledZip(
     question_images: q.question_images,
     explanation_images: q.explanation_images,
     notes: q.notes,
+    subsection: q.subsection,
   }));
 
   const zip = new JSZip();
@@ -1200,7 +1248,9 @@ export function exportStudySheetMarkdown(
 
   selected.forEach((q, idx) => {
     const p = progressMap.get(q.id);
-    lines.push(`## ${idx + 1}. [${q.id}] ${q.chapter}`);
+    lines.push(
+      `## ${idx + 1}. [${q.id}] ${q.chapter}${q.subsection ? ` › ${q.subsection}` : ''}`
+    );
     lines.push(``);
     lines.push(q.question);
     lines.push(``);

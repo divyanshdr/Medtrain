@@ -77,8 +77,24 @@ function txDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+export function guessImageMime(rawPath: string): string {
+  const clean = rawPath.split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  if (clean.endsWith('.svg')) return 'image/svg+xml';
+  if (clean.endsWith('.avif')) return 'image/avif';
+  if (clean.endsWith('.bmp')) return 'image/bmp';
+  return 'image/jpeg';
+}
+
+export function ensureImageBlobMime(blob: Blob, rawPath: string): Blob {
+  if (blob.type && blob.type.startsWith('image/')) return blob;
+  return new Blob([blob], { type: guessImageMime(rawPath) });
+}
+
 export function normalizeImageKey(rawPath: string): string {
-  let decoded = rawPath.trim();
+  let decoded = rawPath.trim().split('?')[0].split('#')[0];
   try {
     decoded = decodeURIComponent(decoded);
   } catch {
@@ -87,6 +103,7 @@ export function normalizeImageKey(rawPath: string): string {
   return decoded
     .replace(/\\/g, '/')
     .replace(/^[a-zA-Z]:\//, '')
+    .replace(/^(\.\.\/)+/g, '')
     .replace(/^\.?\//, '')
     .replace(/\/+/g, '/')
     .toLowerCase();
@@ -97,6 +114,13 @@ export function getBasename(rawPath: string): string {
   const parts = normalized.split('/');
   return parts[parts.length - 1] || normalized;
 }
+
+export function getImageStem(rawPath: string): string {
+  const base = getBasename(rawPath);
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(0, dot) : base;
+}
+
 
 export async function listDecks(): Promise<DeckMeta[]> {
   const db = await openDB();
@@ -120,13 +144,33 @@ export async function saveDeckMeta(deck: DeckMeta): Promise<void> {
 
 export async function updateDeckDetails(
   deckId: string,
-  patch: Partial<Pick<DeckMeta, 'name' | 'subject'>>
+  patch: Partial<Pick<DeckMeta, 'name' | 'subject' | 'chapterSubjects'>>
 ): Promise<DeckMeta | undefined> {
   const deck = await getDeck(deckId);
   if (!deck) return undefined;
   const updated: DeckMeta = {
     ...deck,
     ...patch,
+    updatedAt: Date.now(),
+  };
+  await saveDeckMeta(updated);
+  return updated;
+}
+
+export async function setChapterSubject(
+  deckId: string,
+  chapter: string,
+  subject: string
+): Promise<DeckMeta | undefined> {
+  const deck = await getDeck(deckId);
+  if (!deck) return undefined;
+  const nextMap: Record<string, string> = { ...(deck.chapterSubjects ?? {}) };
+  const clean = subject.trim();
+  if (clean) nextMap[chapter] = clean;
+  else delete nextMap[chapter];
+  const updated: DeckMeta = {
+    ...deck,
+    chapterSubjects: nextMap,
     updatedAt: Date.now(),
   };
   await saveDeckMeta(updated);
@@ -213,17 +257,61 @@ export async function getImageBlob(deckId: string, rawPath: string): Promise<Blo
   const store = tx.objectStore('images');
   const norm = normalizeImageKey(rawPath);
   const direct = await reqToPromise<ImageRecord | undefined>(store.get(`${deckId}::${norm}`));
-  if (direct?.blob) return direct.blob;
+  if (direct?.blob) return ensureImageBlobMime(direct.blob, direct.path || rawPath);
 
   const base = getBasename(rawPath);
   const byBase = await reqToPromise<ImageRecord | undefined>(
     store.get(`${deckId}::__base__/${base}`)
   );
-  if (byBase?.blob) return byBase.blob;
+  if (byBase?.blob) return ensureImageBlobMime(byBase.blob, byBase.basename || rawPath);
 
   const baseOnly = await reqToPromise<ImageRecord | undefined>(store.get(`${deckId}::${base}`));
-  return baseOnly?.blob ?? null;
+  if (baseOnly?.blob) return ensureImageBlobMime(baseOnly.blob, baseOnly.path || rawPath);
+
+  // Fallback: match by extension-insensitive stem or suffix across all keys in this deck
+  const stem = getImageStem(rawPath);
+  const idx = store.index('byDeck');
+  const allKeys = await reqToPromise<IDBValidKey[]>(idx.getAllKeys(deckId));
+  const prefix = `${deckId}::`;
+  let matchedKey: string | null = null;
+  for (const k of allKeys) {
+    const keyStr = String(k);
+    if (!keyStr.startsWith(prefix)) continue;
+    const rel = keyStr.slice(prefix.length);
+    if (rel.startsWith('__base__/')) continue;
+    if (rel.endsWith(`/${base}`) || rel === base || getImageStem(rel) === stem) {
+      matchedKey = keyStr;
+      break;
+    }
+  }
+  if (matchedKey) {
+    const rec = await reqToPromise<ImageRecord | undefined>(store.get(matchedKey));
+    if (rec?.blob) return ensureImageBlobMime(rec.blob, rec.path || rawPath);
+  }
+  return null;
 }
+
+export async function bulkUpdateQuestionSubsections(
+  deckId: string,
+  questionIds: string[],
+  subsection: string
+): Promise<void> {
+  if (questionIds.length === 0) return;
+  const cleanSub = subsection.trim() || undefined;
+  const db = await openDB();
+  const tx = db.transaction('questions', 'readwrite');
+  const store = tx.objectStore('questions');
+  for (const qId of questionIds) {
+    const key = `${deckId}::${qId}`;
+    const existing = await reqToPromise<StoredQuestion | undefined>(store.get(key));
+    if (existing) {
+      existing.subsection = cleanSub;
+      store.put(existing);
+    }
+  }
+  await txDone(tx);
+}
+
 
 export async function getDeckImageKeys(deckId: string): Promise<Set<string>> {
   const db = await openDB();
