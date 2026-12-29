@@ -1277,6 +1277,7 @@ export async function importProgressBackup(deckId: string, file: File): Promise<
   const items: QuestionProgress[] = parsed.progress
     .filter((p) => typeof p.questionId === 'string')
     .map((p) => ({
+      ...p, // keeps wrong/right counts and review dates, which readiness and scheduling use
       key: `${deckId}::${p.questionId}`,
       deckId,
       questionId: p.questionId!,

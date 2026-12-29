@@ -27,6 +27,7 @@ import type {
   StoredQuestion,
 } from '../types';
 import { getUniqueWhyWrong, parseExplanationBlocks } from '../lib/textFormat';
+import { DataTable, RichStem } from './RichText';
 import { computeQuestionWeight, EQUATION_PRESETS } from '../lib/equation';
 import { formatIntervalLabel, previewIntervalDays } from '../lib/srs';
 import {
@@ -272,6 +273,18 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     };
   };
 
+  // The interval below outlives many renders, so it must call the latest submit logic.
+  // Calling the first render's copy would save a timed-out exam with no answers.
+  const autoSubmitRef = useRef<(elapsed: number) => void>(() => {});
+  autoSubmitRef.current = (elapsed: number) => {
+    setAutoSubmitted(true);
+    const m = computeSessionMetrics(elapsed);
+    setFrozenDurationSec(elapsed);
+    onSubmitExam(m.efficiency);
+    playFinishSound(soundEnabled, m.accuracy);
+    setShowSummary(true);
+  };
+
   // Timer for active session (exam countdown/elapsed & study elapsed)
   useEffect(() => {
     if (examSubmitted) return;
@@ -279,12 +292,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
       const elapsed = Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000));
       setElapsedSec(elapsed);
       if (isExam && timeLimitSec && elapsed >= timeLimitSec && !autoSubmitted) {
-        setAutoSubmitted(true);
-        const m = computeSessionMetrics(elapsed);
-        setFrozenDurationSec(elapsed);
-        onSubmitExam(m.efficiency);
-        playFinishSound(soundEnabled, m.accuracy);
-        setShowSummary(true);
+        autoSubmitRef.current(elapsed);
       }
     };
     tick();
@@ -960,11 +968,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 </div>
               )}
 
-              <p
+              <RichStem
                 className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}
-              >
-                {question.question}
-              </p>
+                text={question.question}
+              />
 
               {question.notes && question.notes.length > 0 && (
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-[#FF9500]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#8C4A05] dark:bg-[#FF9F0A]/14 dark:text-[#FFD60A]">
@@ -1247,6 +1254,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                             <span>{b.text}</span>
                           </div>
                         );
+                      }
+                      if (b.type === 'table') {
+                        return <DataTable key={i} header={b.header} rows={b.rows ?? []} />;
                       }
                       return <p key={i}>{b.text}</p>;
                     })}

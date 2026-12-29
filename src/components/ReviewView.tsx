@@ -47,6 +47,7 @@ interface ReviewViewProps {
   progressMap: Map<string, QuestionProgress>;
   allProgressByKey?: Map<string, QuestionProgress>;
   examHistory: ExamRecord[];
+  allExamHistory: ExamRecord[];
   profile: UserProfile;
   onChangeExamTarget: (exam: ExamTarget) => void;
   dailyActivity: Record<string, number>;
@@ -83,6 +84,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   progressMap,
   allProgressByKey,
   examHistory,
+  allExamHistory,
   profile,
   onChangeExamTarget,
   dailyActivity,
@@ -779,7 +781,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               profile.examTarget,
               questions,
               progressMap,
-              examHistory,
+              allExamHistory,
               streak.current,
               {
                 decks,

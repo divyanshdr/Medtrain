@@ -1,6 +1,10 @@
+import { splitTables } from './tables';
+
 export interface FormattedBlock {
-  type: 'heading' | 'paragraph' | 'bullet';
+  type: 'heading' | 'paragraph' | 'bullet' | 'table';
   text: string;
+  header?: string[];
+  rows?: string[][];
 }
 
 export function cleanArtifactText(raw: string): string {
@@ -13,28 +17,38 @@ export function cleanArtifactText(raw: string): string {
 
 export function parseExplanationBlocks(raw?: string): FormattedBlock[] {
   if (!raw) return [];
-  const cleaned = cleanArtifactText(raw)
+  // Find tables before cleaning: cleaning collapses the spaces that separate columns
+  const source = raw
+    .trim()
     .replace(/^Correct Answer\s*:[^\n]*\n?/i, '')
-    .replace(/^Explanation\s*:?\s*\n?/i, '')
-    .trim();
+    .replace(/^Explanation\s*:?\s*\n?/i, '');
 
-  if (!cleaned) return [];
-
-  const lines = cleaned.split(/\r?\n/);
   const blocks: FormattedBlock[] = [];
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  for (const segment of splitTables(source)) {
+    if (segment.type === 'table') {
+      blocks.push({
+        type: 'table',
+        text: '',
+        header: segment.header?.map(cleanArtifactText),
+        rows: segment.rows.map((r) => r.map(cleanArtifactText)),
+      });
+      continue;
+    }
+    const lines = cleanArtifactText(segment.text).split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
 
-    // Split inline bullet chains when OCR packed multiple bullets on one line
-    if (trimmed.startsWith('•') || trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      const bulletText = trimmed.replace(/^[•\-*]\s*/, '').trim();
-      if (bulletText) blocks.push({ type: 'bullet', text: bulletText });
-    } else if (trimmed.length < 72 && /:\s*$/.test(trimmed)) {
-      blocks.push({ type: 'heading', text: trimmed.replace(/:$/, '') });
-    } else {
-      blocks.push({ type: 'paragraph', text: trimmed });
+      // Split inline bullet chains when OCR packed multiple bullets on one line
+      if (trimmed.startsWith('•') || trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+        const bulletText = trimmed.replace(/^[•\-*]\s*/, '').trim();
+        if (bulletText) blocks.push({ type: 'bullet', text: bulletText });
+      } else if (trimmed.length < 72 && /:\s*$/.test(trimmed)) {
+        blocks.push({ type: 'heading', text: trimmed.replace(/:$/, '') });
+      } else {
+        blocks.push({ type: 'paragraph', text: trimmed });
+      }
     }
   }
   return blocks;

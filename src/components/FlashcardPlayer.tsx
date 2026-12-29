@@ -17,6 +17,7 @@ import type {
   StoredQuestion,
 } from '../types';
 import { parseExplanationBlocks, getUniqueWhyWrong } from '../lib/textFormat';
+import { DataTable, RichStem } from './RichText';
 import { formatIntervalLabel, previewIntervalDays } from '../lib/srs';
 import {
   playCorrectSound,
@@ -339,9 +340,7 @@ export const FlashcardPlayer: React.FC<FlashcardPlayerProps> = ({
                     </span>
                   </div>
 
-                  <p className={`font-medium text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}>
-                    {question.question}
-                  </p>
+                  <RichStem className={`font-medium text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`} text={question.question} />
 
                   {question.question_images.length > 0 && (
                     <div onClick={(e) => e.stopPropagation()}>
@@ -406,7 +405,9 @@ export const FlashcardPlayer: React.FC<FlashcardPlayerProps> = ({
                   {explanationBlocks.length > 0 && (
                     <div className="space-y-2 text-[14.5px] leading-[1.65] text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
                       {explanationBlocks.slice(0, 6).map((b, i) =>
-                        b.type === 'bullet' ? (
+                        b.type === 'table' ? (
+                          <DataTable key={i} header={b.header} rows={b.rows ?? []} />
+                        ) : b.type === 'bullet' ? (
                           <div key={i} className="flex items-start gap-2 pl-1">
                             <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" />
                             <span>{b.text}</span>

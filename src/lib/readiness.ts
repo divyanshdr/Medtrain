@@ -92,13 +92,13 @@ export const EXAM_TARGETS: Record<ExamTarget, ExamTargetConfig> = {
     id: 'NEET_PG',
     label: 'NEET PG',
     fullName: 'National Eligibility cum Entrance Test (PG)',
-    totalExamQuestions: 200,
-    maxScore: 800,
-    passScore: 440,
-    scoreUnit: '/ 800',
+    totalExamQuestions: 180,
+    maxScore: 720,
+    passScore: 396,
+    scoreUnit: '/ 720',
     targetAccuracy: 74,
     passLine: 55,
-    markingRule: '200 Qs · +4 / -1 negative (Max 800)',
+    markingRule: '180 Qs · +4 / -1 negative (Max 720)',
     focusLine: 'High-weight Medicine/Surgery/OBGYN (35% paper) & negative-mark control',
     accentHex: '#007AFF',
   },
@@ -125,10 +125,9 @@ export const EXAM_TARGET_LIST: ExamTargetConfig[] = [
 ];
 
 /**
- * Current exact official question counts per exam (sum = 300 for FMGE, 200 for NEET PG, 200 for INI-CET):
- * - FMGE: Official NBE 300-question distribution (100 Pre/Para + 200 Clinical).
- * - NEET PG: Current 200-question NBE clinical-dominant weightage.
- * - INI-CET: Current 200-question AIIMS/JIPMER para-clinical & integrated weightage.
+ * Subject weights. FMGE is the NBEMS blueprint (300 marks). NBEMS and AIIMS publish no
+ * subject split for NEET PG or INI-CET, so those two are estimates from past papers.
+ * NEET PG keeps its 200-based proportions and is scaled to the 180-question paper.
  */
 const SUBJECT_EXAM_QUESTIONS: Record<ExamTarget, Record<CanonicalSubject, number>> = {
   FMGE: {
@@ -196,6 +195,29 @@ const SUBJECT_EXAM_QUESTIONS: Record<ExamTarget, Record<CanonicalSubject, number
   },
 };
 
+/** Whole bank or tag names. Checked before the looser keyword patterns. */
+const SUBJECT_NAMES: Array<[RegExp, CanonicalSubject]> = [
+  [/obstetric|gyna?ecolog|\bobg(yn)?\b/i, 'OBGYN'],
+  [/community med|preventive|\bpsm\b/i, 'PSM'],
+  [/forensic|\bfmt\b/i, 'Forensic'],
+  [/p(a?)ediatric/i, 'Pediatrics'],
+  [/orthop(a?)edic/i, 'Orthopedics'],
+  [/an(a?)esthesi/i, 'Anesthesia'],
+  [/ophthalm/i, 'Ophthalmology'],
+  [/otorhino|otolaryn|\bent\b/i, 'ENT'],
+  [/dermatolog/i, 'Dermatology'],
+  [/psychiatr/i, 'Psychiatry'],
+  [/radiolog|radiodiagnos|radiotherap/i, 'Radiology'],
+  [/microbiolog/i, 'Microbiology'],
+  [/pharmacolog/i, 'Pharmacology'],
+  [/biochemist/i, 'Biochemistry'],
+  [/physiolog/i, 'Physiology'],
+  [/patholog/i, 'Pathology'],
+  [/anatomy/i, 'Anatomy'],
+  [/surgery/i, 'Surgery'],
+  [/general medicine|internal medicine|^medicine\b/i, 'Medicine'],
+];
+
 const SUBJECT_KEYWORDS: Array<{ subject: CanonicalSubject; patterns: RegExp }> = [
   { subject: 'OBGYN', patterns: /\b(obg|obgyn|obs|gynae|gynec|obstetric|antenatal|placenta|uterus|gynaec)\b/i },
   { subject: 'Pediatrics', patterns: /\b(peds|paeds|pediatric|paediatric|neonate|neonat|newborn|milestone|immuniz)\b/i },
@@ -223,6 +245,14 @@ export function inferCanonicalSubject(
   chapterName?: string,
   deckName?: string
 ): CanonicalSubject | null {
+  // A tag or a subject-named bank decides first: chapter titles like "Renal Physiology"
+  // or "Trauma" must not move a question out of its bank's subject.
+  for (const name of [explicitSubject, deckName]) {
+    if (!name) continue;
+    if (SUBJECT_TAG_NAMES.includes(name as CanonicalSubject)) return name as CanonicalSubject;
+    const hit = SUBJECT_NAMES.find(([pattern]) => pattern.test(name));
+    if (hit) return hit[1];
+  }
   const sources = [explicitSubject, chapterName, deckName].filter(Boolean) as string[];
   for (const text of sources) {
     for (const entry of SUBJECT_KEYWORDS) {
@@ -280,6 +310,26 @@ export interface ExamReadinessReport {
   nextAction: string;
 }
 
+/** Scale the subject weights to the real paper length (largest remainder, exact total). */
+function paperQuestionCounts(exam: ExamTargetConfig): Record<CanonicalSubject, number> {
+  const weights = SUBJECT_EXAM_QUESTIONS[exam.id];
+  const sum = Object.values(weights).reduce((a, b) => a + b, 0);
+  const exact = SUBJECT_TAG_NAMES.map((id) => ({ id, q: (weights[id] * exam.totalExamQuestions) / sum }));
+  const out = Object.fromEntries(exact.map((e) => [e.id, Math.floor(e.q)])) as Record<
+    CanonicalSubject,
+    number
+  >;
+  let left = exam.totalExamQuestions - Object.values(out).reduce((a, b) => a + b, 0);
+  for (const e of [...exact].sort((a, b) => (b.q % 1) - (a.q % 1))) {
+    if (left-- <= 0) break;
+    out[e.id]++;
+  }
+  return out;
+}
+
+/** Accuracy expected from guessing on four options. */
+const GUESS_RATE = 0.25;
+
 export function computeExamReadiness(
   examTarget: ExamTarget,
   questions: StoredQuestion[],
@@ -293,7 +343,7 @@ export function computeExamReadiness(
   }
 ): ExamReadinessReport {
   const exam = EXAM_TARGETS[examTarget] ?? EXAM_TARGETS.NEET_PG;
-  const examQCounts = SUBJECT_EXAM_QUESTIONS[examTarget] ?? SUBJECT_EXAM_QUESTIONS.NEET_PG;
+  const examQCounts = paperQuestionCounts(exam);
 
   const evalQuestions =
     options?.allBankQuestions && options.allBankQuestions.length > 0
@@ -305,7 +355,11 @@ export function computeExamReadiness(
 
   const getProgress = (q: StoredQuestion): QuestionProgress | undefined => {
     if (options?.allProgressByKey && options.allProgressByKey.size > 0) {
-      return options.allProgressByKey.get(q.key) ?? progressMap.get(q.id);
+      const byKey = options.allProgressByKey.get(q.key);
+      if (byKey) return byKey;
+      // progressMap is keyed by question id, which can repeat across banks
+      const local = progressMap.get(q.id);
+      return local?.deckId === q.deckId ? local : undefined;
     }
     return progressMap.get(q.id);
   };
@@ -315,7 +369,6 @@ export function computeExamReadiness(
   let answeredCount = 0;
   let correctCount = 0;
   let masteredCount = 0;
-  let repeatMissCount = 0;
   let imageAnswered = 0;
   let imageCorrect = 0;
 
@@ -343,9 +396,6 @@ export function computeExamReadiness(
     if (p.isCorrect) {
       correctCount++;
       if ((p.streak ?? 1) >= 2 || p.confidence === 'good') masteredCount++;
-    }
-    if ((p.wrongCount ?? 0) >= 2 && (p.streak ?? 0) < 2) {
-      repeatMissCount++;
     }
     if (hasImg) {
       imageAnswered++;
@@ -383,10 +433,12 @@ export function computeExamReadiness(
     const subjAcc =
       stats.answered > 0 ? Math.round((stats.correct / stats.answered) * 100) : 0;
     const subjCov = stats.total > 0 ? Math.round((stats.answered / stats.total) * 100) : 0;
-    const accRatio = Math.min(1, subjAcc / exam.targetAccuracy);
-    const depthFactor = Math.min(1, stats.answered / Math.max(5, Math.min(20, expectedQuestions)));
-    const weightedContribution =
-      stats.answered > 0 ? Math.round(accRatio * (0.45 + 0.55 * depthFactor) * 100) : 0;
+    // Full credit needs target accuracy on at least as many questions as the paper asks
+    const rawAcc = stats.answered > 0 ? stats.correct / stats.answered : 0;
+    const evidence = Math.min(1, stats.answered / Math.max(10, expectedQuestions));
+    const weightedContribution = Math.round(
+      Math.min(1, rawAcc / (exam.targetAccuracy / 100)) * evidence * 100
+    );
 
     const status: SubjectReadinessRow['status'] =
       stats.answered === 0
@@ -410,37 +462,32 @@ export function computeExamReadiness(
     };
   }).sort((a, b) => b.expectedQuestions - a.expectedQuestions);
 
-  // Calibrated Subject-Weightage Score & Projected Exam Score
-  let weightedPerfSum = 0;
+  // Every subject counts by its share of the paper; untouched subjects add nothing
+  let blueprint = 0;
+  let reach = 0;
   let activeWeightSum = 0;
-  let weightedRawAccSum = 0;
+  let weightedAcc = 0;
+  let expectedAcc = 0;
 
   for (const row of subjectBreakdown) {
+    const share = row.expectedQuestions / exam.totalExamQuestions;
+    const evidence = Math.min(1, row.answered / Math.max(10, row.expectedQuestions));
+    const acc = row.answered > 0 ? row.correct / row.answered : 0;
+    blueprint += share * row.weightedContribution;
+    reach += share * evidence;
+    expectedAcc += share * (evidence * acc + (1 - evidence) * GUESS_RATE);
     if (row.answered > 0) {
-      activeWeightSum += row.examWeightPct;
-      weightedPerfSum += row.weightedContribution * row.examWeightPct;
-      weightedRawAccSum += (row.accuracyPct / 100) * row.examWeightPct;
+      activeWeightSum += share * 100;
+      weightedAcc += share * acc;
     }
   }
 
   const coveredWeightPct = Math.round(activeWeightSum);
-  const weightedPerfRatio = activeWeightSum > 0 ? weightedPerfSum / activeWeightSum : 0;
-  // Penalize narrow syllabus coverage against the real 100% exam blueprint
-  const syllabusReachRatio = Math.min(1, activeWeightSum / 70);
-  const subjectWeightScore =
-    activeWeightSum > 0
-      ? Math.min(
-          100,
-          Math.round(weightedPerfRatio * (0.45 + 0.55 * syllabusReachRatio))
-        )
-      : 0;
-
-  // Projected official exam score based on subject-weighted accuracy (with baseline fallback for untagged banks)
-  const effectiveAccRatio =
-    activeWeightSum > 0
-      ? (weightedRawAccSum + (accuracyPct / 100) * Math.max(0, 100 - activeWeightSum) * 0.65) /
-        (activeWeightSum + Math.max(0, 100 - activeWeightSum) * 0.65)
-      : accuracyPct / 100;
+  const subjectWeightScore = Math.round(blueprint);
+  // Banks with no recognisable subject fall back to plain accuracy
+  const examAccuracy =
+    activeWeightSum > 0 ? weightedAcc / (activeWeightSum / 100) : accuracyPct / 100;
+  const effectiveAccRatio = activeWeightSum > 0 ? expectedAcc : accuracyPct / 100;
 
   let projectedScore = 0;
   if (answeredCount > 0) {
@@ -448,7 +495,7 @@ export function computeExamReadiness(
       projectedScore = Math.round(effectiveAccRatio * 300);
     } else if (examTarget === 'NEET_PG') {
       // +4 for right, -1 for wrong assuming ~92% attempt rate
-      const attempted = 184;
+      const attempted = Math.round(exam.totalExamQuestions * 0.92);
       const right = effectiveAccRatio * attempted;
       const wrong = attempted - right;
       projectedScore = Math.max(0, Math.round(right * 4 - wrong));
@@ -501,23 +548,19 @@ export function computeExamReadiness(
         )
       : accuracyPct;
 
-  const accVsTarget = Math.min(100, Math.round((accuracyPct / exam.targetAccuracy) * 100));
+  const examAccuracyPct = Math.round(examAccuracy * 100);
+  const accVsTarget = Math.min(100, Math.round((examAccuracyPct / exam.targetAccuracy) * 100));
 
-  let rawScore = 0;
+  let formScore = 0; // quality of what has been attempted
   let pillars: ReadinessPillar[] = [];
 
   if (examTarget === 'FMGE') {
-    rawScore = Math.round(
-      accVsTarget * 0.3 +
-        subjectWeightScore * 0.32 +
-        coveragePct * 0.2 +
-        floorScore * 0.18
-    );
+    formScore = accVsTarget * 0.6 + floorScore * 0.4;
     pillars = [
       {
         label: `Accuracy vs ${exam.targetAccuracy}%`,
         score: accVsTarget,
-        detail: `${accuracyPct}% (Proj ${projectedScore}/300)`,
+        detail: `${examAccuracyPct}% weighted (Proj ${projectedScore}/300)`,
       },
       {
         label: '19-Subject Blueprint',
@@ -537,17 +580,12 @@ export function computeExamReadiness(
       },
     ];
   } else if (examTarget === 'NEET_PG') {
-    rawScore = Math.round(
-      accVsTarget * 0.32 +
-        subjectWeightScore * 0.32 +
-        masteryPct * 0.2 +
-        avgEfficiency * 0.16
-    );
+    formScore = accVsTarget * 0.5 + masteryPct * 0.3 + avgEfficiency * 0.2;
     pillars = [
       {
         label: `Accuracy vs ${exam.targetAccuracy}%`,
         score: accVsTarget,
-        detail: `${accuracyPct}% (Proj ${projectedScore}/800)`,
+        detail: `${examAccuracyPct}% weighted (Proj ${projectedScore}/720)`,
       },
       {
         label: '19-Subject Blueprint',
@@ -564,22 +602,13 @@ export function computeExamReadiness(
       },
     ];
   } else {
-    const trapResistance =
-      answeredCount > 0
-        ? Math.max(0, Math.round(100 - (repeatMissCount / Math.max(1, answeredCount)) * 220))
-        : 0;
-    const visualScore = imageAccuracyPct ?? accVsTarget;
-    rawScore = Math.round(
-      accVsTarget * 0.28 +
-        subjectWeightScore * 0.32 +
-        masteryPct * 0.22 +
-        Math.round((trapResistance + visualScore) / 2) * 0.18
-    );
+    const visualScore = imageAccuracyPct ?? examAccuracyPct;
+    formScore = accVsTarget * 0.55 + masteryPct * 0.35 + visualScore * 0.1;
     pillars = [
       {
         label: `Precision vs ${exam.targetAccuracy}%`,
         score: accVsTarget,
-        detail: `${accuracyPct}% (Proj ${projectedScore}/200)`,
+        detail: `${examAccuracyPct}% weighted (Proj ${projectedScore}/200)`,
       },
       {
         label: '19-Subject Blueprint',
@@ -600,9 +629,18 @@ export function computeExamReadiness(
     ];
   }
 
-  const confidenceGate =
-    answeredCount === 0 ? 0 : Math.min(1, 0.3 + (answeredCount / 30) * 0.7);
-  const score = Math.max(0, Math.min(100, Math.round(rawScore * confidenceGate)));
+  // 75% blueprint mastery, 25% form; form only counts for the part of the paper practised
+  const score = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        activeWeightSum > 0
+          ? blueprint * 0.75 + formScore * 0.25 * reach
+          : formScore * 0.25 * Math.min(1, answeredCount / exam.totalExamQuestions)
+      )
+    )
+  );
 
   let tierLabel = 'Not Started';
   let tierTone: ExamReadinessReport['tierTone'] = 'neutral';

@@ -116,6 +116,8 @@ export default function App() {
     new Map()
   );
   const [examHistory, setExamHistory] = useState<ExamRecord[]>([]);
+  // Readiness covers every bank, so it needs every bank's sessions, not just the active one's
+  const [allExamHistory, setAllExamHistory] = useState<ExamRecord[]>([]);
   const [dailyActivity, setDailyActivity] = useState<Record<string, number>>(() =>
     getDailyActivityMap()
   );
@@ -238,16 +240,22 @@ export default function App() {
     if (decks.length === 0) {
       setAllBankQuestions([]);
       setAllProgressByKey(new Map());
+      setAllExamHistory([]);
       return;
     }
     let cancelled = false;
     Promise.all(
-      decks.map((d) => Promise.all([getDeckQuestions(d.id), getDeckProgress(d.id)]))
+      decks.map((d) =>
+        Promise.all([getDeckQuestions(d.id), getDeckProgress(d.id), getDeckExamHistory(d.id)])
+      )
     )
       .then((entries) => {
         if (cancelled) return;
         const allQs: StoredQuestion[] = [];
         const progByKey = new Map<string, QuestionProgress>();
+        setAllExamHistory(
+          entries.flatMap(([, , history]) => history).sort((a, b) => b.completedAt - a.completedAt)
+        );
         for (const [qs, prog] of entries) {
           for (const q of qs) allQs.push(q);
           for (const p of prog.values()) {
@@ -903,12 +911,12 @@ export default function App() {
     const targetDeckId = overrideDeckId ?? activeDeck?.id;
     if (!targetDeckId) return;
     const fullKey = `${targetDeckId}::${questionId}`;
+    // Fall back to the all-bank map: without it, flagging or noting a question from
+    // another bank would overwrite its saved answer history
     const prev =
-      session?.isMultiDeck
-        ? multiDeckProgressByKey.get(fullKey)
-        : targetDeckId === activeDeckId
-          ? progressMap.get(questionId)
-          : undefined;
+      (session?.isMultiDeck ? multiDeckProgressByKey.get(fullKey) : undefined) ??
+      (targetDeckId === activeDeckId ? progressMap.get(questionId) : undefined) ??
+      allProgressByKey.get(fullKey);
     const next: QuestionProgress = {
       key: fullKey,
       deckId: targetDeckId,
@@ -1185,6 +1193,7 @@ export default function App() {
     };
     await saveExamRecord(record);
     setExamHistory((prev) => [record, ...prev]);
+    setAllExamHistory((prev) => [record, ...prev]);
   };
 
   const handleFinishStudySession = async (summary: {
@@ -1212,6 +1221,7 @@ export default function App() {
     };
     await saveExamRecord(record);
     setExamHistory((prev) => [record, ...prev]);
+    setAllExamHistory((prev) => [record, ...prev]);
   };
 
   const handleResetProgress = async (deckId: string) => {
@@ -1525,6 +1535,7 @@ export default function App() {
             progressMap={progressMap}
             allProgressByKey={allProgressByKey}
             examHistory={examHistory}
+            allExamHistory={allExamHistory}
             streak={studyStreak}
             onUpdateProfile={updateProfile}
             onOpenImport={() => {
@@ -1596,6 +1607,7 @@ export default function App() {
             progressMap={progressMap}
             allProgressByKey={allProgressByKey}
             examHistory={examHistory}
+            allExamHistory={allExamHistory}
             profile={profile}
             onChangeExamTarget={(examTarget) => updateProfile({ examTarget })}
             dailyActivity={mergedActivity}

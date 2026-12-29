@@ -47,6 +47,7 @@ interface HeroOnboardingProps {
   progressMap: Map<string, QuestionProgress>;
   allProgressByKey: Map<string, QuestionProgress>;
   examHistory: ExamRecord[];
+  allExamHistory: ExamRecord[];
   streak: { current: number; best: number; todayCount: number };
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onOpenImport: () => void;
@@ -69,6 +70,7 @@ export const HeroOnboarding: React.FC<HeroOnboardingProps> = ({
   progressMap,
   allProgressByKey,
   examHistory,
+  allExamHistory,
   streak,
   onUpdateProfile,
   onOpenImport,
@@ -86,7 +88,7 @@ export const HeroOnboarding: React.FC<HeroOnboardingProps> = ({
         profile.examTarget,
         questions,
         progressMap,
-        examHistory,
+        allExamHistory,
         streak.current,
         {
           decks,
@@ -98,7 +100,7 @@ export const HeroOnboarding: React.FC<HeroOnboardingProps> = ({
       profile.examTarget,
       questions,
       progressMap,
-      examHistory,
+      allExamHistory,
       streak.current,
       decks,
       allBankQuestions,
@@ -336,7 +338,7 @@ export const HeroOnboarding: React.FC<HeroOnboardingProps> = ({
                   </p>
                   <p className="mt-0.5 text-xs font-medium text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
                     {readiness.answeredCount > 0
-                      ? `Est. ${readiness.projectedScore} ${readiness.exam.scoreUnit} · Pass ${readiness.exam.passScore}`
+                      ? `Est. ${readiness.projectedScore} ${readiness.exam.scoreUnit} · ${readiness.exam.id === 'FMGE' ? 'Pass' : 'Target'} ${readiness.exam.passScore}`
                       : readiness.exam.markingRule}
                   </p>
                 </div>
