@@ -2,6 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--GH_PAGES_RAW_REDIRECT_START-->
+    <script>
+      (function () {
+        var p = window.location.pathname;
+        if (!p.endsWith('/')) {
+          p = p.replace(/index\.html$/i, '');
+          if (!p.endsWith('/')) p += '/';
+        }
+        window.location.replace(p + 'docs/' + window.location.search + window.location.hash);
+      })();
+    </script>
+    <!--GH_PAGES_RAW_REDIRECT_END-->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>MedDeck Offline</title>
     <meta name="description" content="An offline-first iOS-inspired MCQ question bank reader and exam simulator for compiled JSON and image bundles across mobile, tablet, and desktop." />

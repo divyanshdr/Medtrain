@@ -85,6 +85,16 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Strips the raw GitHub Pages redirect block when Vite serves or builds the app.
+      {
+        name: 'strip-raw-gh-pages-redirect',
+        transformIndexHtml(html: string): string {
+          return html.replace(
+            /<!--GH_PAGES_RAW_REDIRECT_START-->[\s\S]*?<!--GH_PAGES_RAW_REDIRECT_END-->\s*/g,
+            ''
+          );
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -101,6 +111,27 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+        },
+      },
+      // Mirrors dist/ into committed docs/ so GitHub Pages can run directly from main
+      // (both / (root) via redirect and /docs directly) without GitHub Actions.
+      {
+        name: 'sync-dist-to-docs',
+        apply: 'build',
+        closeBundle: {
+          order: 'post',
+          handler(error?: Error): void {
+            if (error) {
+              return;
+            }
+            const distDir = path.resolve(__dirname, 'dist');
+            const docsDir = path.resolve(__dirname, 'docs');
+            if (!fs.existsSync(distDir)) {
+              return;
+            }
+            fs.rmSync(docsDir, { recursive: true, force: true });
+            fs.cpSync(distDir, docsDir, { recursive: true, force: true });
+          },
         },
       },
     ],
