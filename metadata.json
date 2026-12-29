@@ -1,0 +1,6 @@
+{
+  "name": "MedDeck Offline",
+  "description": "An offline-first iOS-inspired MCQ question bank reader and exam simulator for compiled JSON and image bundles across mobile, tablet, and desktop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

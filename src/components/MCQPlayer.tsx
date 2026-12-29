@@ -1,0 +1,768 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Bookmark,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Eye,
+  Grid3x3,
+  Info,
+  RotateCcw,
+  StickyNote,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type {
+  ActiveSession,
+  FontSizePref,
+  QuestionProgress,
+  StoredQuestion,
+} from '../types';
+import { getUniqueWhyWrong, parseExplanationBlocks } from '../lib/textFormat';
+import { ImageGallery } from './ImageGallery';
+
+interface MCQPlayerProps {
+  deckId: string;
+  session: ActiveSession;
+  questionsById: Map<string, StoredQuestion>;
+  progressMap: Map<string, QuestionProgress>;
+  fontSize: FontSizePref;
+  imageVersion: number;
+  onExit: () => void;
+  onChangeIndex: (idx: number) => void;
+  onAnswerStudy: (question: StoredQuestion, option: string) => void;
+  onResetQuestion: (question: StoredQuestion) => void;
+  onAnswerExam: (questionId: string, option: string) => void;
+  onSubmitExam: () => void;
+  onToggleFlag: (question: StoredQuestion) => void;
+  onSaveNote: (question: StoredQuestion, note: string) => void;
+  onAttachImages: () => void;
+}
+
+export const MCQPlayer: React.FC<MCQPlayerProps> = ({
+  deckId,
+  session,
+  questionsById,
+  progressMap,
+  fontSize,
+  imageVersion,
+  onExit,
+  onChangeIndex,
+  onAnswerStudy,
+  onResetQuestion,
+  onAnswerExam,
+  onSubmitExam,
+  onToggleFlag,
+  onSaveNote,
+  onAttachImages,
+}) => {
+  const [showNavigator, setShowNavigator] = useState(false);
+  const [navFilter, setNavFilter] = useState<'all' | 'unanswered' | 'incorrect' | 'flagged'>('all');
+  const [showExamSummary, setShowExamSummary] = useState(false);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [forceShowExplanation, setForceShowExplanation] = useState(false);
+
+  const qId = session.questionIds[session.currentIndex];
+  const question = questionsById.get(qId);
+  const progress = question ? progressMap.get(question.id) : undefined;
+
+  const isExam = session.mode === 'exam';
+  const examSubmitted = Boolean(session.submittedAt);
+
+  // Timer for active exam
+  useEffect(() => {
+    if (!isExam || examSubmitted) return;
+    const tick = () => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000)));
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [isExam, examSubmitted, session.startedAt]);
+
+  // Reset per-question UI state
+  useEffect(() => {
+    setNoteDraft(progress?.note ?? '');
+    setNoteOpen(Boolean(progress?.note));
+    setForceShowExplanation(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [qId]);
+
+  const selectedOption = isExam
+    ? session.examAnswers[qId]
+    : progress?.selectedOption;
+
+  const isRevealed = isExam ? examSubmitted : Boolean(selectedOption) || forceShowExplanation;
+  const isFlagged = isExam
+    ? Boolean(session.examFlags[qId] ?? progress?.flagged)
+    : Boolean(progress?.flagged);
+
+  const optionEntries = useMemo(() => {
+    if (!question) return [];
+    return Object.entries(question.options);
+  }, [question]);
+
+  const explanationBlocks = useMemo(
+    () => parseExplanationBlocks(question?.explanation),
+    [question?.explanation]
+  );
+
+  const uniqueWhyWrong = useMemo(
+    () =>
+      question
+        ? getUniqueWhyWrong(
+            question.why_others_are_wrong,
+            question.explanation,
+            question.correct_answer
+          )
+        : [],
+    [question]
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return;
+      if (!question || showNavigator || showExamSummary) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'arrowright' && session.currentIndex < session.questionIds.length - 1) {
+        onChangeIndex(session.currentIndex + 1);
+      } else if (key === 'arrowleft' && session.currentIndex > 0) {
+        onChangeIndex(session.currentIndex - 1);
+      } else if (key === 'f') {
+        onToggleFlag(question);
+      } else if (key === 'e' && !isExam) {
+        setForceShowExplanation((v) => !v);
+      } else if (!isRevealed || isExam) {
+        const letterMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
+        const chosen = letterMap[key] ?? (['a', 'b', 'c', 'd'].includes(key) ? key.toUpperCase() : '');
+        if (chosen && question.options[chosen] !== undefined) {
+          if (isExam && !examSubmitted) onAnswerExam(question.id, chosen);
+          else if (!isExam && !selectedOption) onAnswerStudy(question, chosen);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    question,
+    session.currentIndex,
+    session.questionIds.length,
+    isExam,
+    examSubmitted,
+    isRevealed,
+    selectedOption,
+    showNavigator,
+    showExamSummary,
+    onChangeIndex,
+    onToggleFlag,
+    onAnswerExam,
+    onAnswerStudy,
+  ]);
+
+  if (!question) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16 text-center">
+        <p className="text-base font-semibold">No questions available in this session.</p>
+        <button
+          type="button"
+          onClick={onExit}
+          className="mt-4 min-h-[44px] rounded-xl bg-[#007AFF] px-5 text-sm font-semibold text-white"
+        >
+          Back
+        </button>
+      </div>
+    );
+  }
+
+  const stemClass =
+    fontSize === 'large'
+      ? 'text-[19px] leading-[1.65]'
+      : fontSize === 'compact'
+        ? 'text-[15px] leading-[1.55]'
+        : 'text-[16.5px] leading-[1.62]';
+
+  const optTextClass =
+    fontSize === 'large'
+      ? 'text-[16.5px] leading-snug'
+      : fontSize === 'compact'
+        ? 'text-[14px] leading-snug'
+        : 'text-[15px] leading-snug';
+
+  const handleSelectOption = (optKey: string) => {
+    if (isExam) {
+      if (!examSubmitted) onAnswerExam(question.id, optKey);
+      return;
+    }
+    if (!selectedOption) {
+      onAnswerStudy(question, optKey);
+    }
+  };
+
+  const handleSubmitExamConfirm = () => {
+    onSubmitExam();
+    setShowExamSummary(true);
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const examAnsweredCount = Object.keys(session.examAnswers).length;
+  const examCorrectCount = session.questionIds.reduce((acc, id) => {
+    const q = questionsById.get(id);
+    if (q && session.examAnswers[id] === q.correct_answer) return acc + 1;
+    return acc;
+  }, 0);
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F2F2F7] dark:bg-black">
+      {/* Compact Sticky Top Bar (48px) */}
+      <header className="ios-glass sticky top-0 z-30 border-b ios-separator pt-safe">
+        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-2 px-2 sm:px-4">
+          <button
+            type="button"
+            onClick={onExit}
+            className="inline-flex min-h-[44px] items-center gap-0.5 rounded-xl px-2 text-sm font-semibold text-[#007AFF] hover:bg-[#007AFF]/8 whitespace-nowrap shrink-0 dark:text-[#409CFF]"
+          >
+            <ChevronLeft className="h-5 w-5" />
+            <span>Back</span>
+          </button>
+
+          <div className="min-w-0 flex-1 text-center">
+            <p className="truncate text-sm font-semibold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+              {session.currentIndex + 1} of {session.questionIds.length}
+            </p>
+            <p className="truncate text-[11px] text-[#636366] dark:text-[#AEAEB2]">
+              {isExam && !examSubmitted ? (
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Clock className="h-3 w-3" />
+                  {formatTimer(elapsedSec)} · {examAnsweredCount} answered
+                </span>
+              ) : (
+                question.chapter
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onToggleFlag(question)}
+              aria-label={isFlagged ? 'Remove flag' : 'Flag question'}
+              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
+                isFlagged
+                  ? 'text-[#FF9500] dark:text-[#FF9F0A]'
+                  : 'text-[#636366] hover:bg-[#767680]/10 dark:text-[#AEAEB2]'
+              }`}
+            >
+              <Bookmark className={`h-5 w-5 ${isFlagged ? 'fill-current' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNavigator(true)}
+              aria-label="Question navigator"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#636366] hover:bg-[#767680]/10 dark:text-[#AEAEB2]"
+            >
+              <Grid3x3 className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+        {/* Subtle progress hairline */}
+        <div className="h-[2px] w-full bg-[#E5E5EA]/70 dark:bg-[#2C2C2E]">
+          <div
+            className="h-full bg-[#007AFF] transition-all duration-200 dark:bg-[#0A84FF]"
+            style={{
+              width: `${((session.currentIndex + 1) / session.questionIds.length) * 100}%`,
+            }}
+          />
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-4 sm:px-6 lg:pb-12 lg:pt-6">
+        <div
+          className={`grid gap-5 ${
+            isRevealed ? 'lg:grid-cols-12 lg:items-start' : 'lg:grid-cols-12'
+          }`}
+        >
+          {/* Left Column: Question Stem + Images + Options */}
+          <div className={isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'}>
+            <article className="ios-card p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-3 text-xs text-[#636366] dark:text-[#AEAEB2]">
+                <span className="truncate font-medium">
+                  {question.id} · {question.chapter}
+                  {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
+                </span>
+                {!isExam && selectedOption && (
+                  <button
+                    type="button"
+                    onClick={() => onResetQuestion(question)}
+                    className="inline-flex items-center gap-1 font-semibold text-[#007AFF] hover:underline whitespace-nowrap shrink-0 dark:text-[#409CFF]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Retry
+                  </button>
+                )}
+              </div>
+
+              <p className={`mt-3.5 font-normal text-[#1C1C1E] dark:text-[#F5F5F7] ${stemClass}`}>
+                {question.question}
+              </p>
+
+              {/* Editorial notes from source JSON (e.g. missing image or key note) */}
+              {question.notes && question.notes.length > 0 && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-[#FF9500]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#8C4A05] dark:bg-[#FF9F0A]/14 dark:text-[#FFD60A]">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{question.notes.join(' · ')}</span>
+                </div>
+              )}
+
+              {/* Question Images */}
+              {question.question_images.length > 0 && (
+                <div className="mt-5">
+                  <ImageGallery
+                    deckId={deckId}
+                    paths={question.question_images}
+                    label="Question Figure"
+                    onAttachImages={onAttachImages}
+                    imageVersion={imageVersion}
+                  />
+                </div>
+              )}
+            </article>
+
+            {/* Options */}
+            <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
+              {optionEntries.map(([key, text]) => {
+                const isSelected = selectedOption === key;
+                const isCorrectKey = key === question.correct_answer;
+
+                let containerStyle =
+                  'bg-white hover:bg-[#FAFAFC] dark:bg-[#1C1C1E] dark:hover:bg-[#2C2C2E]';
+                let badgeStyle =
+                  'bg-[#F2F2F7] text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
+                let stateIcon: React.ReactNode = null;
+                let stateLabel = '';
+
+                if (isRevealed) {
+                  if (isCorrectKey) {
+                    containerStyle =
+                      'bg-[#34C759]/10 ring-1 ring-[#34C759]/60 dark:bg-[#30D158]/14 dark:ring-[#30D158]/60';
+                    badgeStyle = 'bg-[#1E8E3E] text-white dark:bg-[#30D158] dark:text-black';
+                    stateIcon = <Check className="h-4 w-4 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />;
+                    stateLabel = isSelected ? 'Your answer · Correct' : 'Correct answer';
+                  } else if (isSelected && !isCorrectKey) {
+                    containerStyle =
+                      'bg-[#FF3B30]/9 ring-1 ring-[#FF3B30]/55 dark:bg-[#FF453A]/14 dark:ring-[#FF453A]/55';
+                    badgeStyle = 'bg-[#D93025] text-white dark:bg-[#FF453A] dark:text-black';
+                    stateIcon = <X className="h-4 w-4 shrink-0 text-[#D93025] dark:text-[#FF453A]" />;
+                    stateLabel = 'Your answer · Incorrect';
+                  } else {
+                    containerStyle = 'bg-white/65 opacity-75 dark:bg-[#1C1C1E]/65';
+                  }
+                } else if (isSelected) {
+                  containerStyle =
+                    'bg-[#007AFF]/10 ring-1 ring-[#007AFF] dark:bg-[#0A84FF]/16 dark:ring-[#0A84FF]';
+                  badgeStyle = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
+                }
+
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={isRevealed && !isExam}
+                    onClick={() => handleSelectOption(key)}
+                    className={`flex w-full items-start gap-3.5 rounded-2xl p-4 text-left shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 min-h-[58px] active:scale-[0.99] disabled:active:scale-100 ${containerStyle}`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${badgeStyle}`}
+                    >
+                      {key}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className={`block text-[#1C1C1E] dark:text-[#F5F5F7] ${optTextClass}`}>
+                        {text}
+                      </span>
+                      {stateLabel && (
+                        <span
+                          className={`mt-1 inline-flex items-center gap-1 text-xs font-semibold ${
+                            isCorrectKey
+                              ? 'text-[#1E8E3E] dark:text-[#30D158]'
+                              : 'text-[#D93025] dark:text-[#FF453A]'
+                          }`}
+                        >
+                          {stateIcon}
+                          {stateLabel}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Secondary actions under options */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!isExam && !isRevealed && (
+                <button
+                  type="button"
+                  onClick={() => setForceShowExplanation(true)}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm hover:bg-[#E5E5EA]/70 dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  Reveal Explanation
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNoteOpen((v) => !v)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm hover:bg-[#E5E5EA]/70 dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+              >
+                <StickyNote className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#409CFF]" />
+                {progress?.note ? 'Edit Note' : 'Add Note'}
+              </button>
+              {isExam && !examSubmitted && (
+                <button
+                  type="button"
+                  onClick={handleSubmitExamConfirm}
+                  className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white hover:bg-[#0066D6] dark:bg-[#0A84FF]"
+                >
+                  Submit Exam ({examAnsweredCount}/{session.questionIds.length})
+                </button>
+              )}
+              {isExam && examSubmitted && (
+                <button
+                  type="button"
+                  onClick={() => setShowExamSummary(true)}
+                  className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#007AFF]/10 px-4 text-xs font-semibold text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]"
+                >
+                  View Exam Score ({examCorrectCount}/{session.questionIds.length})
+                </button>
+              )}
+            </div>
+
+            {/* Personal Note Editor */}
+            {noteOpen && (
+              <div className="ios-card p-4 animate-fade-in">
+                <label className="block text-xs font-semibold text-[#636366] dark:text-[#AEAEB2]">
+                  Personal Study Note (saved offline)
+                </label>
+                <textarea
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  onBlur={() => onSaveNote(question, noteDraft)}
+                  rows={3}
+                  placeholder="Write a mnemonic, key takeaway, or reminder…"
+                  className="mt-2 w-full rounded-xl bg-[#F2F2F7] px-3.5 py-2.5 text-sm text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+                />
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onSaveNote(question, noteDraft)}
+                    className="min-h-[36px] rounded-lg bg-[#007AFF] px-3.5 text-xs font-semibold text-white dark:bg-[#0A84FF]"
+                  >
+                    Save Note
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column (Desktop) / Below Options (Mobile): Explanation & Figures */}
+          {isRevealed && (
+            <aside className="space-y-4 lg:col-span-5 lg:sticky lg:top-20 animate-fade-in">
+              <div className="ios-card p-5 sm:p-6">
+                <div className="flex items-center gap-2.5">
+                  {selectedOption === question.correct_answer ? (
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
+                  ) : selectedOption ? (
+                    <XCircle className="h-5 w-5 shrink-0 text-[#D93025] dark:text-[#FF453A]" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
+                  )}
+                  <h2 className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    Answer: {question.correct_answer}
+                    {question.options[question.correct_answer]
+                      ? ` · ${question.options[question.correct_answer]}`
+                      : ''}
+                  </h2>
+                </div>
+
+                {explanationBlocks.length > 0 ? (
+                  <div className="mt-4 space-y-2.5 text-[14.5px] leading-[1.62] text-[#2C2C2E] dark:text-[#E5E5EA]">
+                    {explanationBlocks.map((b, i) => {
+                      if (b.type === 'heading') {
+                        return (
+                          <h3
+                            key={i}
+                            className="pt-2 text-xs font-bold tracking-wide text-[#636366] dark:text-[#AEAEB2]"
+                          >
+                            {b.text}
+                          </h3>
+                        );
+                      }
+                      if (b.type === 'bullet') {
+                        return (
+                          <div key={i} className="flex items-start gap-2.5 pl-1">
+                            <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#007AFF] dark:bg-[#0A84FF]" />
+                            <span>{b.text}</span>
+                          </div>
+                        );
+                      }
+                      return <p key={i}>{b.text}</p>;
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-[#636366] dark:text-[#AEAEB2]">
+                    No additional explanation text provided for this question.
+                  </p>
+                )}
+
+                {uniqueWhyWrong.length > 0 && (
+                  <div className="mt-5 border-t ios-separator pt-4">
+                    <h3 className="text-xs font-bold text-[#636366] dark:text-[#AEAEB2]">
+                      Why other options are wrong
+                    </h3>
+                    <div className="mt-2.5 space-y-2.5">
+                      {uniqueWhyWrong.map((item) => (
+                        <div key={item.option} className="text-sm leading-relaxed text-[#2C2C2E] dark:text-[#E5E5EA]">
+                          <span className="font-semibold text-[#D93025] dark:text-[#FF453A]">
+                            Option {item.option}:{' '}
+                          </span>
+                          <span>{item.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {question.explanation_images.length > 0 && (
+                  <div className="mt-5 border-t ios-separator pt-4">
+                    <ImageGallery
+                      deckId={deckId}
+                      paths={question.explanation_images}
+                      label="Explanation Figure"
+                      onAttachImages={onAttachImages}
+                      imageVersion={imageVersion}
+                    />
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+        </div>
+      </main>
+
+      {/* Slim Thumb-Zone Bottom Bar (56px) */}
+      <footer className="ios-glass fixed bottom-0 left-0 right-0 z-30 border-t ios-separator pb-safe">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-3 sm:px-6">
+          <button
+            type="button"
+            disabled={session.currentIndex === 0}
+            onClick={() => onChangeIndex(session.currentIndex - 1)}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-white px-4 text-sm font-semibold text-[#1C1C1E] shadow-sm transition-colors hover:bg-[#E5E5EA] disabled:opacity-40 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>Previous</span>
+          </button>
+
+          <span className="hidden text-xs text-[#636366] sm:inline dark:text-[#AEAEB2]">
+            Keys: A–D select · ← → navigate · F flag
+          </span>
+
+          <button
+            type="button"
+            disabled={session.currentIndex >= session.questionIds.length - 1}
+            onClick={() => {
+              if (session.currentIndex < session.questionIds.length - 1) {
+                onChangeIndex(session.currentIndex + 1);
+              }
+            }}
+            className="inline-flex min-h-[44px] min-w-[116px] items-center justify-center gap-1 rounded-xl bg-[#007AFF] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#0066D6] disabled:opacity-40 whitespace-nowrap dark:bg-[#0A84FF]"
+          >
+            <span>Next</span>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </footer>
+
+      {/* Question Navigator Sheet */}
+      {showNavigator && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4 animate-fade-in"
+          onClick={() => setShowNavigator(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Question navigator"
+            className="flex max-h-[82vh] w-full max-w-xl flex-col rounded-t-[28px] bg-[#F2F2F7] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shrink-0 border-b ios-separator px-5 pt-3 pb-4">
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  {session.title}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowNavigator(false)}
+                  aria-label="Close navigator"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E5E5EA] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-4 rounded-[10px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['unanswered', 'Open'],
+                    ['incorrect', 'Wrong'],
+                    ['flagged', 'Flagged'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setNavFilter(k)}
+                    className={`min-h-[34px] rounded-[7px] text-xs font-semibold ${
+                      navFilter === k
+                        ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                        : 'text-[#636366] dark:text-[#AEAEB2]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-6 gap-2 overflow-y-auto p-5 sm:grid-cols-8">
+              {session.questionIds.map((id, idx) => {
+                const p = progressMap.get(id);
+                const q = questionsById.get(id);
+                const ans = isExam ? session.examAnswers[id] : p?.selectedOption;
+                const corr = isExam ? ans !== undefined && q?.correct_answer === ans : p?.isCorrect;
+                const flag = isExam ? Boolean(session.examFlags[id] ?? p?.flagged) : Boolean(p?.flagged);
+
+                if (navFilter === 'unanswered' && ans) return null;
+                if (navFilter === 'incorrect' && (!ans || corr || (isExam && !examSubmitted))) return null;
+                if (navFilter === 'flagged' && !flag) return null;
+
+                let tileClass = 'bg-white text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
+                if (isExam && !examSubmitted && ans) {
+                  tileClass = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
+                } else if (ans && corr) {
+                  tileClass = 'bg-[#34C759]/20 text-[#1E8E3E] dark:bg-[#30D158]/22 dark:text-[#30D158]';
+                } else if (ans && !corr) {
+                  tileClass = 'bg-[#FF3B30]/18 text-[#D93025] dark:bg-[#FF453A]/22 dark:text-[#FF453A]';
+                }
+
+                const isCurrent = idx === session.currentIndex;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      onChangeIndex(idx);
+                      setShowNavigator(false);
+                    }}
+                    className={`relative flex h-11 items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-transform active:scale-95 ${tileClass} ${
+                      isCurrent ? 'ring-2 ring-[#007AFF] dark:ring-[#0A84FF]' : ''
+                    }`}
+                  >
+                    {idx + 1}
+                    {flag && (
+                      <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[#FF9500]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exam Results Summary Sheet */}
+      {showExamSummary && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4 animate-fade-in"
+          onClick={() => setShowExamSummary(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Exam results"
+            className="w-full max-w-md rounded-t-[28px] bg-white p-6 pb-8 shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
+            <h2 className="text-xl font-bold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Exam Complete
+            </h2>
+            <p className="mt-1 text-sm text-[#636366] dark:text-[#AEAEB2]">
+              Time elapsed: {formatTimer(session.durationSeconds ?? elapsedSec)}
+            </p>
+
+            <div className="mt-5 grid grid-cols-3 gap-3 rounded-2xl bg-[#F2F2F7] p-4 text-center dark:bg-[#2C2C2E]">
+              <div>
+                <p className="text-2xl font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                  {Math.round((examCorrectCount / session.questionIds.length) * 100)}%
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Score</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold text-[#1E8E3E] tabular-nums dark:text-[#30D158]">
+                  {examCorrectCount}
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Correct</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold text-[#D93025] tabular-nums dark:text-[#FF453A]">
+                  {session.questionIds.length - examCorrectCount}
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">Missed</p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExamSummary(false);
+                  onChangeIndex(0);
+                }}
+                className="min-h-[48px] w-full rounded-xl bg-[#007AFF] text-sm font-semibold text-white dark:bg-[#0A84FF]"
+              >
+                Review All Explanations
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExamSummary(false);
+                  onExit();
+                }}
+                className="min-h-[48px] w-full rounded-xl bg-[#F2F2F7] text-sm font-semibold text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+              >
+                Back to Library
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

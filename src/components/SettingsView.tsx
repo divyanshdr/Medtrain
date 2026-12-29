@@ -1,0 +1,343 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Download,
+  FileArchive,
+  HardDrive,
+  ImagePlus,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { DeckMeta, FontSizePref, ThemePref } from '../types';
+import { formatBytes, getStorageEstimate } from '../lib/db';
+import {
+  exportCompiledZip,
+  exportProgressBackup,
+  importProgressBackup,
+} from '../lib/importer';
+import { PWAInstallButton } from './IconsAndBadges';
+
+interface SettingsViewProps {
+  activeDeck: DeckMeta | null;
+  theme: ThemePref;
+  fontSize: FontSizePref;
+  onChangeTheme: (t: ThemePref) => void;
+  onChangeFontSize: (f: FontSizePref) => void;
+  onOpenImport: (mode: 'bundle' | 'attach_images') => void;
+  onResetProgress: (deckId: string) => Promise<void>;
+  onDeleteDeck: (deckId: string) => Promise<void>;
+  onProgressImported: () => Promise<void>;
+  onToast: (message: string) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  activeDeck,
+  theme,
+  fontSize,
+  onChangeTheme,
+  onChangeFontSize,
+  onOpenImport,
+  onResetProgress,
+  onDeleteDeck,
+  onProgressImported,
+  onToast,
+}) => {
+  const [storage, setStorage] = useState<{ usageBytes: number; quotaBytes: number } | null>(null);
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'reset' | 'delete' | null>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    getStorageEstimate().then(setStorage).catch(() => {});
+  }, [activeDeck?.id, activeDeck?.imageCount]);
+
+  const handleExportProgress = async () => {
+    if (!activeDeck) return;
+    try {
+      await exportProgressBackup(activeDeck);
+      onToast('Progress backup downloaded.');
+    } catch {
+      onToast('Could not export progress backup.');
+    }
+  };
+
+  const handleImportProgress = async (file: File) => {
+    if (!activeDeck) return;
+    try {
+      const count = await importProgressBackup(activeDeck.id, file);
+      await onProgressImported();
+      onToast(`Restored ${count} progress entries.`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invalid backup file.');
+    }
+  };
+
+  const handleExportZip = async () => {
+    if (!activeDeck) return;
+    try {
+      setBusyMessage('Preparing ZIP…');
+      await exportCompiledZip(activeDeck, (msg) => setBusyMessage(msg));
+      onToast('Compiled ZIP exported.');
+    } catch {
+      onToast('Could not export compiled ZIP.');
+    } finally {
+      setBusyMessage(null);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-[#1C1C1E] sm:text-3xl dark:text-[#F5F5F7]">
+          Settings
+        </h1>
+        <p className="mt-0.5 text-sm text-[#636366] dark:text-[#AEAEB2]">
+          Appearance, offline storage, and backup tools.
+        </p>
+      </div>
+
+      {/* Appearance */}
+      <section>
+        <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+          Display
+        </p>
+        <div className="ios-card overflow-hidden">
+          <div className="flex flex-col gap-3 px-4 py-3.5 border-b ios-separator sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Appearance
+            </span>
+            <div className="grid grid-cols-3 rounded-[10px] bg-[#767680]/12 p-[3px] sm:w-64 dark:bg-[#2C2C2E]">
+              {(
+                [
+                  ['light', 'Light'],
+                  ['dark', 'Dark'],
+                  ['system', 'Auto'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onChangeTheme(val)}
+                  className={`min-h-[34px] rounded-[7px] text-xs font-semibold transition-all ${
+                    theme === val
+                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                      : 'text-[#636366] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Reading text size
+            </span>
+            <div className="grid grid-cols-3 rounded-[10px] bg-[#767680]/12 p-[3px] sm:w-64 dark:bg-[#2C2C2E]">
+              {(
+                [
+                  ['compact', 'Small'],
+                  ['default', 'Default'],
+                  ['large', 'Large'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onChangeFontSize(val)}
+                  className={`min-h-[34px] rounded-[7px] text-xs font-semibold transition-all ${
+                    fontSize === val
+                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                      : 'text-[#636366] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Offline & Install */}
+      <section>
+        <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+          Offline App & Storage
+        </p>
+        <div className="ios-card overflow-hidden">
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b ios-separator">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]">
+                <HardDrive className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Device storage used
+                </p>
+                <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                  {storage
+                    ? `${formatBytes(storage.usageBytes)} used of ${formatBytes(storage.quotaBytes)}`
+                    : 'Saved locally in IndexedDB'}
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <div>
+              <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                Install for offline launch
+              </p>
+              <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
+                Works directly on home screen without internet.
+              </p>
+            </div>
+            <PWAInstallButton compact />
+          </div>
+        </div>
+      </section>
+
+      {/* Active Bank Data Management */}
+      {activeDeck && (
+        <section>
+          <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+            {activeDeck.name}
+          </p>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleImportProgress(f);
+              e.target.value = '';
+            }}
+          />
+          <div className="ios-card overflow-hidden divide-y divide-[var(--separator)]">
+            <SettingsRow
+              icon={<ImagePlus className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />}
+              label="Attach or update images"
+              sublabel={`${activeDeck.imageCount.toLocaleString()} of ${activeDeck.referencedImageCount.toLocaleString()} figures saved`}
+              onClick={() => onOpenImport('attach_images')}
+            />
+            <SettingsRow
+              icon={<FileArchive className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />}
+              label={busyMessage ?? 'Export compiled ZIP bundle'}
+              sublabel="JSON + all saved images for another device"
+              onClick={handleExportZip}
+              disabled={Boolean(busyMessage)}
+            />
+            <SettingsRow
+              icon={<Download className="h-4 w-4 text-[#1E8E3E] dark:text-[#30D158]" />}
+              label="Export progress backup"
+              sublabel="Answers, bookmarks, and notes as JSON"
+              onClick={handleExportProgress}
+            />
+            <SettingsRow
+              icon={<Upload className="h-4 w-4 text-[#1E8E3E] dark:text-[#30D158]" />}
+              label="Import progress backup"
+              sublabel="Restore progress from another device"
+              onClick={() => backupInputRef.current?.click()}
+            />
+            <SettingsRow
+              icon={<RotateCcw className="h-4 w-4 text-[#B25E09] dark:text-[#FF9F0A]" />}
+              label="Reset progress"
+              sublabel="Clear answers and flags for this bank"
+              onClick={() => setConfirmAction('reset')}
+              destructiveText
+            />
+            <SettingsRow
+              icon={<Trash2 className="h-4 w-4 text-[#D93025] dark:text-[#FF453A]" />}
+              label="Delete bank from device"
+              sublabel="Remove questions, images, and saved progress"
+              onClick={() => setConfirmAction('delete')}
+              destructiveText
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Confirmation Action Sheet */}
+      {confirmAction && activeDeck && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4 animate-fade-in"
+          onClick={() => setConfirmAction(null)}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            className="w-full max-w-sm rounded-[24px] bg-white p-5 shadow-2xl animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              {confirmAction === 'reset'
+                ? `Reset progress for ${activeDeck.name}?`
+                : `Delete ${activeDeck.name}?`}
+            </h3>
+            <p className="mt-1.5 text-sm text-[#636366] dark:text-[#AEAEB2]">
+              {confirmAction === 'reset'
+                ? 'Your answers, bookmarks, and notes will be cleared. Questions and images remain saved.'
+                : 'This permanently removes all questions, images, and progress for this bank from your device.'}
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const act = confirmAction;
+                  setConfirmAction(null);
+                  if (act === 'reset') await onResetProgress(activeDeck.id);
+                  else await onDeleteDeck(activeDeck.id);
+                }}
+                className="min-h-[46px] w-full rounded-xl bg-[#FF3B30] text-sm font-semibold text-white hover:bg-[#D93025] dark:bg-[#FF453A]"
+              >
+                {confirmAction === 'reset' ? 'Reset Progress' : 'Delete Bank'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="min-h-[46px] w-full rounded-xl bg-[#F2F2F7] text-sm font-semibold text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const SettingsRow: React.FC<{
+  icon: React.ReactNode;
+  label: string;
+  sublabel?: string;
+  destructiveText?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}> = ({ icon, label, sublabel, destructiveText, disabled, onClick }) => (
+  <button
+    type="button"
+    disabled={disabled}
+    onClick={onClick}
+    className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors min-h-[56px] hover:bg-[#F2F2F7]/70 disabled:opacity-50 dark:hover:bg-[#2C2C2E]"
+  >
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F2F2F7] dark:bg-[#2C2C2E]">
+      {icon}
+    </span>
+    <div className="min-w-0 flex-1">
+      <p
+        className={`text-sm font-medium ${
+          destructiveText
+            ? 'text-[#D93025] dark:text-[#FF453A]'
+            : 'text-[#1C1C1E] dark:text-[#F5F5F7]'
+        }`}
+      >
+        {label}
+      </p>
+      {sublabel && (
+        <p className="truncate text-xs text-[#636366] dark:text-[#AEAEB2]">{sublabel}</p>
+      )}
+    </div>
+  </button>
+);
