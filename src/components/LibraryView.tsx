@@ -19,10 +19,8 @@ interface LibraryViewProps {
   activeDeck: DeckMeta | null;
   questions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
-  isLoadingSample: boolean;
   onSelectDeck: (deckId: string) => void;
   onOpenImport: (mode: 'bundle' | 'attach_images') => void;
-  onLoadSample: () => void;
   onStartQuickSession: (kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images') => void;
   onGoToChapters: () => void;
 }
@@ -32,10 +30,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   activeDeck,
   questions,
   progressMap,
-  isLoadingSample,
   onSelectDeck,
   onOpenImport,
-  onLoadSample,
   onStartQuickSession,
   onGoToChapters,
 }) => {
@@ -81,28 +77,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={onLoadSample}
-                disabled={isLoadingSample}
-                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-6 text-sm font-semibold text-white transition-all hover:bg-[#0066D6] active:scale-[0.98] disabled:opacity-60 whitespace-nowrap dark:bg-[#0A84FF]"
-              >
-                {isLoadingSample ? (
-                  <>
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    <span>Saving Offline…</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>Load Surgery Sample (1,791 Qs)</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
                 onClick={() => onOpenImport('bundle')}
-                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-white px-5 text-sm font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.98] whitespace-nowrap dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-6 text-sm font-semibold text-white transition-all hover:bg-[#0066D6] active:scale-[0.98] whitespace-nowrap dark:bg-[#0A84FF]"
               >
-                <FileArchive className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />
+                <FileArchive className="h-4 w-4" />
                 <span>Import ZIP / JSON</span>
               </button>
               <PWAInstallButton />

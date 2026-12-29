@@ -25,7 +25,7 @@ import {
   saveDeckMeta,
   saveProgressItem,
 } from './lib/db';
-import { importCompiledFiles, loadBundledSurgerySample } from './lib/importer';
+import { importCompiledFiles } from './lib/importer';
 import { useFontSize, useTheme } from './hooks/usePWA';
 import { OfflineBanner } from './components/IconsAndBadges';
 import { ImportModal } from './components/ImportModal';
@@ -61,7 +61,6 @@ export default function App() {
     open: boolean;
     mode: 'bundle' | 'attach_images';
   }>({ open: false, mode: 'bundle' });
-  const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -126,7 +125,12 @@ export default function App() {
     } catch {
       // ignore
     }
-    refreshDecks(savedId).finally(() => setBooting(false));
+    deleteDeck('sample-surgery-qbank')
+      .catch(() => {})
+      .finally(() => {
+        const nextId = savedId === 'sample-surgery-qbank' ? null : savedId;
+        refreshDecks(nextId).finally(() => setBooting(false));
+      });
   }, [refreshDecks]);
 
   const handleSelectDeck = async (deckId: string) => {
@@ -153,18 +157,6 @@ export default function App() {
           result.missingImages > 0 ? ' · Attach images anytime' : ''
         }`
       );
-    }
-  };
-
-  const handleLoadSample = async () => {
-    setIsLoadingSample(true);
-    try {
-      const res = await loadBundledSurgerySample();
-      await handleImportSuccess(res);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load Surgery sample.');
-    } finally {
-      setIsLoadingSample(false);
     }
   };
 
@@ -540,10 +532,8 @@ export default function App() {
             activeDeck={activeDeck}
             questions={questions}
             progressMap={progressMap}
-            isLoadingSample={isLoadingSample}
             onSelectDeck={handleSelectDeck}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}
-            onLoadSample={handleLoadSample}
             onStartQuickSession={handleStartQuickSession}
             onGoToChapters={() => setTab('chapters')}
           />

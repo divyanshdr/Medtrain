@@ -497,25 +497,6 @@ export async function attachImagesToDeck(
   };
 }
 
-export async function loadBundledSurgerySample(
-  onProgress?: (p: ImportProgress) => void
-): Promise<ImportResult> {
-  onProgress?.({ stage: 'reading', message: 'Loading Surgery QBank sample…', current: 0, total: 1 });
-  const res = await fetch('/assets/aistudio/Surgery_qbank_57e1ed54.json');
-  if (!res.ok) {
-    throw new Error('Unable to load the bundled Surgery sample file.');
-  }
-  const text = await res.text();
-  return finalizeImport({
-    deckName: 'Surgery QBank',
-    sourceFileName: 'Surgery_qbank.json',
-    rawJsonText: text,
-    images: [],
-    onProgress,
-    explicitId: 'sample-surgery-qbank',
-  });
-}
-
 export async function exportProgressBackup(deck: DeckMeta): Promise<void> {
   const progressMap = await getDeckProgress(deck.id);
   const payload = {

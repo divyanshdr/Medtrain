@@ -4,7 +4,6 @@ import {
   FileArchive,
   FolderOpen,
   ImagePlus,
-  Layers,
   Upload,
   X,
 } from 'lucide-react';
@@ -12,7 +11,6 @@ import type { DeckMeta, ImportProgress, ImportResult } from '../types';
 import {
   attachImagesToDeck,
   importCompiledFiles,
-  loadBundledSurgerySample,
 } from '../lib/importer';
 
 interface ImportModalProps {
@@ -60,21 +58,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     } catch (err) {
       setProgress(null);
       setError(err instanceof Error ? err.message : 'Unable to import selected files.');
-    }
-  };
-
-  const handleSampleLoad = async () => {
-    setError(null);
-    try {
-      const result = await loadBundledSurgerySample(setProgress);
-      setTimeout(() => {
-        setProgress(null);
-        onSuccess(result);
-        onClose();
-      }, 450);
-    } catch (err) {
-      setProgress(null);
-      setError(err instanceof Error ? err.message : 'Failed to load Surgery QBank sample.');
     }
   };
 
@@ -238,33 +221,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </button>
               </div>
             </div>
-
-            {mode === 'bundle' && (
-              <div className="ios-card mt-4 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={handleSampleLoad}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#F2F2F7]/70 min-h-[56px] dark:hover:bg-[#2C2C2E]"
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#34C759]/12 text-[#1E8E3E] dark:bg-[#30D158]/16 dark:text-[#30D158]">
-                      <Layers className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-                        Load Surgery QBank Sample
-                      </p>
-                      <p className="truncate text-xs text-[#636366] dark:text-[#AEAEB2]">
-                        1,791 MCQs · 53 chapters · saves offline in one tap
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-semibold text-[#007AFF] whitespace-nowrap shrink-0 dark:text-[#409CFF]">
-                    Load
-                  </span>
-                </button>
-              </div>
-            )}
 
             {error && (
               <div
