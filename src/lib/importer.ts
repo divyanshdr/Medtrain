@@ -1,5 +1,12 @@
 import JSZip from 'jszip';
-import type { DeckMeta, ImportProgress, ImportResult, Question, QuestionProgress } from '../types';
+import type {
+  DeckMeta,
+  ImportDiagnostics,
+  ImportProgress,
+  ImportResult,
+  Question,
+  QuestionProgress,
+} from '../types';
 import {
   getBasename,
   getDeck,
@@ -15,6 +22,38 @@ import {
 } from './db';
 
 const IMAGE_EXT_REGEX = /\.(png|jpe?g|webp|gif|svg|bmp|avif)$/i;
+const META_FILENAME_REGEX = /(^|\/)(manifest|meta|metadata|package|tsconfig|config|settings|summary|readme|schema)\.json$/i;
+const QUESTION_ARRAY_KEYS = [
+  'questions',
+  'items',
+  'data',
+  'mcqs',
+  'mcq',
+  'qbank',
+  'quiz',
+  'results',
+  'records',
+  'list',
+  'cards',
+  'entries',
+  'bank',
+  'problems',
+];
+const CONTAINER_ARRAY_KEYS = [
+  'chapters',
+  'sections',
+  'topics',
+  'modules',
+  'pages',
+  'batches',
+  'banks',
+  'subjects',
+  'units',
+  'decks',
+  'groups',
+  'sets',
+  'parts',
+];
 
 function guessMime(path: string): string {
   const lower = path.toLowerCase();
@@ -28,24 +67,211 @@ function guessMime(path: string): string {
 }
 
 function cleanDeckName(fileName: string): string {
-  return fileName
-    .replace(/\.(zip|json)$/i, '')
-    .replace(/_[0-9a-f]{6,}$/i, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (c) => c.toUpperCase()) || 'Question Bank';
+  return (
+    fileName
+      .replace(/\.(zip|json|jsonl|ndjson)$/i, '')
+      .replace(/_[0-9a-f]{6,}$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\b\w/g, (c) => c.toUpperCase()) || 'Question Bank'
+  );
 }
 
-function extractQuestionsArray(parsed: unknown): unknown[] {
-  if (Array.isArray(parsed)) return parsed;
-  if (parsed && typeof parsed === 'object') {
-    const obj = parsed as Record<string, unknown>;
-    for (const key of ['questions', 'items', 'data', 'mcqs', 'qbank']) {
-      if (Array.isArray(obj[key])) return obj[key] as unknown[];
+function cleanChapterFromPath(relPath: string): string {
+  const base = relPath.split('/').pop() || relPath;
+  const cleaned = cleanDeckName(base)
+    .replace(/\b(questions|mcqs|qbank|part|batch|compiled|final|all|data)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'General';
+}
+
+function stripBom(text: string): string {
+  return text.replace(/^\uFEFF/, '');
+}
+
+/**
+ * Safely parses standard JSON, JSON with trailing commas, JSONL/NDJSON,
+ * or multiple concatenated JSON arrays/objects.
+ */
+function parseFlexibleJson(rawText: string): unknown[] {
+  const trimmed = stripBom(rawText).trim();
+  if (!trimmed) return [];
+
+  // 1. Standard JSON parse
+  try {
+    return [JSON.parse(trimmed)];
+  } catch {
+    // continue to fallbacks
+  }
+
+  // 2. Trailing comma sanitization (common in hand-compiled/exported MCQ files)
+  try {
+    const noTrailingCommas = trimmed.replace(/,\s*([}\]])/g, '$1');
+    return [JSON.parse(noTrailingCommas)];
+  } catch {
+    // continue
+  }
+
+  // 3. JSONL / NDJSON (one JSON object per line)
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 1) {
+    const parsedLines: unknown[] = [];
+    let okLines = 0;
+    for (const line of lines) {
+      try {
+        parsedLines.push(JSON.parse(line.replace(/,$/, '')));
+        okLines++;
+      } catch {
+        // skip non-JSON line
+      }
+    }
+    if (okLines > 0 && okLines >= Math.floor(lines.length * 0.5)) {
+      return parsedLines;
     }
   }
-  throw new Error('Could not find a list of MCQ questions in the JSON file.');
+
+  throw new Error('Could not parse JSON format (invalid syntax or corrupted file).');
+}
+
+function looksLikeQuestionObject(obj: Record<string, unknown>): boolean {
+  const hasStem =
+    typeof obj.question === 'string' ||
+    typeof obj.stem === 'string' ||
+    typeof obj.prompt === 'string' ||
+    typeof obj.question_text === 'string' ||
+    typeof obj.stem_text === 'string' ||
+    typeof obj.clinical_vignette === 'string' ||
+    typeof obj.vignette === 'string' ||
+    typeof obj.statement === 'string' ||
+    typeof obj.problem === 'string' ||
+    typeof obj.q === 'string' ||
+    (typeof obj.text === 'string' && (obj.options !== undefined || obj.choices !== undefined || obj.answer !== undefined));
+
+  const hasOptions =
+    obj.options !== undefined ||
+    obj.choices !== undefined ||
+    obj.answers !== undefined ||
+    obj.answer_choices !== undefined ||
+    obj.alts !== undefined ||
+    obj.option_a !== undefined ||
+    obj.opt_a !== undefined ||
+    obj.choice_a !== undefined ||
+    (typeof obj.A === 'string' && typeof obj.B === 'string');
+
+  const hasAnswer =
+    obj.correct_answer !== undefined ||
+    obj.answer !== undefined ||
+    obj.correctOption !== undefined ||
+    obj.correct_option !== undefined ||
+    obj.correct !== undefined ||
+    obj.ans !== undefined ||
+    obj.key !== undefined;
+
+  const hasImages =
+    Array.isArray(obj.question_images) ||
+    Array.isArray(obj.images) ||
+    typeof obj.image === 'string' ||
+    typeof obj.question_image === 'string';
+
+  if (hasStem && (hasOptions || hasAnswer || hasImages)) return true;
+  if (hasOptions && hasAnswer) return true;
+  if (hasOptions && hasImages) return true;
+  return false;
+}
+
+interface RawExtractedEntry {
+  raw: Record<string, unknown>;
+  inheritedChapter?: string;
+  sourceFile: string;
+}
+
+/**
+ * Recursively walks any JSON tree (flat array, nested chapters/sections/topics/pages,
+ * or chapter-keyed dictionaries) so zero MCQs are ever silently dropped.
+ */
+function collectRawQuestions(
+  node: unknown,
+  sourceFile: string,
+  inheritedChapter: string | undefined,
+  out: RawExtractedEntry[],
+  depth = 0
+): void {
+  if (depth > 8 || node === null || node === undefined) return;
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const obj = item as Record<string, unknown>;
+        if (looksLikeQuestionObject(obj)) {
+          out.push({ raw: obj, inheritedChapter, sourceFile });
+        } else {
+          // Container item (e.g., a chapter object inside chapters[])
+          const label = extractContainerLabel(obj) ?? inheritedChapter;
+          collectRawQuestions(obj, sourceFile, label, out, depth + 1);
+        }
+      } else if (Array.isArray(item)) {
+        collectRawQuestions(item, sourceFile, inheritedChapter, out, depth + 1);
+      }
+    }
+    return;
+  }
+
+  if (typeof node === 'object') {
+    const obj = node as Record<string, unknown>;
+    if (looksLikeQuestionObject(obj)) {
+      out.push({ raw: obj, inheritedChapter, sourceFile });
+      return;
+    }
+
+    const ownLabel = extractContainerLabel(obj) ?? inheritedChapter;
+
+    // Prioritize known question list keys first
+    let foundKnown = false;
+    for (const key of QUESTION_ARRAY_KEYS) {
+      if (key in obj && Array.isArray(obj[key])) {
+        foundKnown = true;
+        collectRawQuestions(obj[key], sourceFile, ownLabel, out, depth + 1);
+      }
+    }
+
+    // Also inspect container array keys (chapters, sections, topics, etc.)
+    for (const key of CONTAINER_ARRAY_KEYS) {
+      if (key in obj && obj[key] !== undefined) {
+        foundKnown = true;
+        collectRawQuestions(obj[key], sourceFile, ownLabel, out, depth + 1);
+      }
+    }
+
+    // If nothing matched known keys, treat object keys as potential chapter names / nested groups
+    if (!foundKnown) {
+      for (const [k, v] of Object.entries(obj)) {
+        if (v && typeof v === 'object') {
+          const isNumericOrGeneric =
+            /^\d+$/.test(k) ||
+            ['meta', 'metadata', 'info', 'header', 'config', 'stats', 'summary'].includes(
+              k.toLowerCase()
+            );
+          if (['meta', 'metadata', 'config', 'stats', 'summary'].includes(k.toLowerCase())) {
+            continue;
+          }
+          const nextChapter = isNumericOrGeneric ? ownLabel : k.replace(/[_-]+/g, ' ').trim();
+          collectRawQuestions(v, sourceFile, nextChapter || ownLabel, out, depth + 1);
+        }
+      }
+    }
+  }
+}
+
+function extractContainerLabel(obj: Record<string, unknown>): string | undefined {
+  for (const key of ['chapter', 'chapter_name', 'topic', 'subject', 'section', 'title', 'name', 'module', 'unit']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim() && val.trim().length < 120) {
+      return val.trim();
+    }
+  }
+  return undefined;
 }
 
 function dataUrlToBlob(dataUrl: string): Blob | null {
@@ -69,13 +295,24 @@ function normalizeImageList(
   kind: 'Q' | 'E',
   embedded: Array<{ path: string; blob: Blob; mimeType?: string }>
 ): string[] {
-  if (!Array.isArray(raw)) return [];
+  const list = Array.isArray(raw) ? raw : typeof raw === 'string' && raw.trim() ? [raw] : [];
   const out: string[] = [];
-  raw.forEach((entry, idx) => {
-    if (typeof entry !== 'string' || !entry.trim()) return;
-    const trimmed = entry.trim();
-    if (trimmed.startsWith('data:image/')) {
-      const blob = dataUrlToBlob(trimmed);
+  list.forEach((entry, idx) => {
+    const candidate =
+      typeof entry === 'string'
+        ? entry.trim()
+        : entry && typeof entry === 'object'
+          ? String(
+              (entry as Record<string, unknown>).path ??
+                (entry as Record<string, unknown>).src ??
+                (entry as Record<string, unknown>).file ??
+                (entry as Record<string, unknown>).url ??
+                ''
+            ).trim()
+          : '';
+    if (!candidate) return;
+    if (candidate.startsWith('data:image/')) {
+      const blob = dataUrlToBlob(candidate);
       if (blob) {
         const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
         const virtualPath = `images/${questionId}_${kind}${idx + 1}.${ext}`;
@@ -83,91 +320,295 @@ function normalizeImageList(
         out.push(virtualPath);
       }
     } else {
-      out.push(trimmed);
+      out.push(candidate);
     }
   });
   return out;
 }
 
-function normalizeOptions(raw: unknown): Record<string, string> {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+function normalizeOptions(rawObj: Record<string, unknown>): Record<string, string> {
+  const rawOptions =
+    rawObj.options ?? rawObj.choices ?? rawObj.answers ?? rawObj.answer_choices ?? rawObj.alts;
+
+  if (rawOptions && typeof rawOptions === 'object' && !Array.isArray(rawOptions)) {
     const entries: Array<[string, string]> = [];
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      if (v !== null && v !== undefined) {
-        entries.push([k.trim().toUpperCase(), String(v)]);
-      }
+    for (const [k, v] of Object.entries(rawOptions as Record<string, unknown>)) {
+      if (v === null || v === undefined) continue;
+      const cleanKey = k.trim().replace(/^option[_\s-]*/i, '').replace(/[.):]+$/, '').toUpperCase();
+      const valText =
+        typeof v === 'string'
+          ? v
+          : typeof v === 'object'
+            ? String(
+                (v as Record<string, unknown>).text ??
+                  (v as Record<string, unknown>).value ??
+                  (v as Record<string, unknown>).label ??
+                  JSON.stringify(v)
+              )
+            : String(v);
+      entries.push([cleanKey || k.trim().toUpperCase(), valText]);
     }
-    return Object.fromEntries(entries);
+    if (entries.length > 0) return Object.fromEntries(entries);
   }
-  if (Array.isArray(raw)) {
+
+  if (Array.isArray(rawOptions)) {
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const obj: Record<string, string> = {};
-    raw.forEach((item, i) => {
-      if (item !== null && item !== undefined) {
+    rawOptions.forEach((item, i) => {
+      if (item === null || item === undefined) return;
+      if (typeof item === 'object' && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>;
+        const k = String(rec.key ?? rec.label ?? rec.id ?? letters[i] ?? i + 1)
+          .trim()
+          .replace(/[.):]+$/, '')
+          .toUpperCase();
+        const v = String(rec.text ?? rec.value ?? rec.option ?? rec.choice ?? '');
+        if (k) obj[k] = v;
+      } else {
         obj[letters[i] || String(i + 1)] = String(item);
       }
     });
-    return obj;
+    if (Object.keys(obj).length > 0) return obj;
   }
-  return {};
+
+  // Fallback: flat keys like option_a, opt_a, choice_a, or A/B/C/D directly on the question object
+  const flatLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const flatObj: Record<string, string> = {};
+  for (const letter of flatLetters) {
+    const lower = letter.toLowerCase();
+    for (const candidate of [
+      `option_${lower}`,
+      `option_${letter}`,
+      `opt_${lower}`,
+      `opt${lower}`,
+      `choice_${lower}`,
+      `choice_${letter}`,
+      letter,
+    ]) {
+      const val = rawObj[candidate];
+      if (typeof val === 'string' && val.trim()) {
+        flatObj[letter] = val.trim();
+        break;
+      }
+    }
+  }
+  return flatObj;
 }
 
-function normalizeQuestions(
-  rawList: unknown[],
-  embeddedImages: Array<{ path: string; blob: Blob; mimeType?: string }>
-): Question[] {
-  const seenIds = new Set<string>();
-  const questions: Question[] = [];
-  rawList.forEach((raw, idx) => {
-    if (!raw || typeof raw !== 'object') return;
-    const r = raw as Record<string, unknown>;
-    const stem = String(r.question ?? r.stem ?? r.prompt ?? '').trim();
-    const options = normalizeOptions(r.options ?? r.choices);
-    if (!stem && Object.keys(options).length === 0) return;
+function resolveCorrectAnswer(
+  rawCorrect: unknown,
+  options: Record<string, string>
+): string {
+  const keys = Object.keys(options);
+  if (rawCorrect === undefined || rawCorrect === null) return '';
 
-    let id = String(r.id ?? `Q${idx + 1}`).trim();
+  // Numeric index (0-based or 1-based)
+  if (typeof rawCorrect === 'number' && Number.isInteger(rawCorrect)) {
+    if (keys[rawCorrect]) return keys[rawCorrect];
+    if (rawCorrect >= 1 && keys[rawCorrect - 1]) return keys[rawCorrect - 1];
+    return String(rawCorrect);
+  }
+
+  const text = String(rawCorrect).trim();
+  if (!text) return '';
+
+  const upper = text.toUpperCase();
+  if (options[upper] !== undefined) return upper;
+
+  // Patterns like "Option B", "(B)", "B.", "Answer: C", "b)"
+  const letterMatch = /(?:OPTION|ANSWER|ANS)?\s*\(?([A-F])\)?[.):\s-]*$/i.exec(text) ??
+    /^\(?([A-F])\)?[.):\s]/i.exec(text);
+  if (letterMatch) {
+    const k = letterMatch[1].toUpperCase();
+    if (options[k] !== undefined) return k;
+  }
+
+  // Exact numeric string
+  if (/^\d+$/.test(text)) {
+    const n = Number(text);
+    if (keys[n]) return keys[n];
+    if (n >= 1 && keys[n - 1]) return keys[n - 1];
+  }
+
+  // Match option text directly
+  const normTarget = text.toLowerCase().replace(/\s+/g, ' ');
+  for (const [k, v] of Object.entries(options)) {
+    if (v.trim().toLowerCase().replace(/\s+/g, ' ') === normTarget) {
+      return k;
+    }
+  }
+
+  return upper.charAt(0) && options[upper.charAt(0)] !== undefined ? upper.charAt(0) : upper;
+}
+
+function extractStemText(r: Record<string, unknown>): string {
+  for (const k of [
+    'question',
+    'stem',
+    'prompt',
+    'question_text',
+    'stem_text',
+    'clinical_vignette',
+    'vignette',
+    'statement',
+    'problem',
+    'q',
+    'text',
+    'body',
+  ]) {
+    const val = r[k];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return '';
+}
+
+function normalizeFingerprint(stem: string, options: Record<string, string>, images: string[]): string {
+  const stemKey = stem.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 140);
+  const optKey = Object.values(options)
+    .slice(0, 4)
+    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24))
+    .join('|');
+  const imgKey = images.length > 0 ? getBasename(images[0]) : '';
+  return `${stemKey}::${optKey}::${imgKey}`;
+}
+
+function normalizeRawEntries(
+  rawEntries: RawExtractedEntry[],
+  embeddedImages: Array<{ path: string; blob: Blob; mimeType?: string }>,
+  existingIds: Set<string>,
+  existingFingerprints: Set<string>
+): {
+  questions: Question[];
+  duplicatesMerged: number;
+  skippedCount: number;
+  skippedReasons: string[];
+} {
+  const seenIds = new Set<string>(existingIds);
+  const seenFingerprints = new Set<string>(existingFingerprints);
+  const questions: Question[] = [];
+  let duplicatesMerged = 0;
+  let skippedCount = 0;
+  const skippedReasonCounts = new Map<string, number>();
+
+  const recordSkip = (reason: string) => {
+    skippedCount++;
+    skippedReasonCounts.set(reason, (skippedReasonCounts.get(reason) ?? 0) + 1);
+  };
+
+  rawEntries.forEach(({ raw: r, inheritedChapter, sourceFile }, idx) => {
+    const stem = extractStemText(r);
+    const options = normalizeOptions(r);
+    const rawQImages = r.question_images ?? r.images ?? r.question_image ?? r.image;
+    const rawEImages = r.explanation_images ?? r.explanation_image ?? r.solution_images;
+
+    const provisionalId = String(r.id ?? r.qid ?? r.question_id ?? `Q${idx + 1}`).trim() || `Q${idx + 1}`;
+    const qImages = normalizeImageList(rawQImages, provisionalId, 'Q', embeddedImages);
+    const eImages = normalizeImageList(rawEImages, provisionalId, 'E', embeddedImages);
+
+    if (!stem && Object.keys(options).length === 0 && qImages.length === 0) {
+      recordSkip('Missing stem, options, and image');
+      return;
+    }
+
+    // Deduplicate only true identical questions (e.g., when a ZIP has both a combined JSON and chapter JSONs)
+    const fp = normalizeFingerprint(stem, options, qImages);
+    if (fp !== '::::' && seenFingerprints.has(fp)) {
+      duplicatesMerged++;
+      return;
+    }
+    if (fp !== '::::') {
+      seenFingerprints.add(fp);
+    }
+
+    let id = provisionalId;
     if (seenIds.has(id)) {
-      id = `${id}-${idx + 1}`;
+      let suffix = idx + 1;
+      while (seenIds.has(`${provisionalId}-${suffix}`)) {
+        suffix++;
+      }
+      id = `${provisionalId}-${suffix}`;
     }
     seenIds.add(id);
 
-    const correctRaw = String(r.correct_answer ?? r.answer ?? r.correctOption ?? '').trim().toUpperCase();
-    const correctAnswer =
-      options[correctRaw] !== undefined
-        ? correctRaw
-        : correctRaw.charAt(0) && options[correctRaw.charAt(0)] !== undefined
-          ? correctRaw.charAt(0)
-          : correctRaw;
+    const correctAnswer = resolveCorrectAnswer(
+      r.correct_answer ??
+        r.answer ??
+        r.correctOption ??
+        r.correct_option ??
+        r.correct ??
+        r.ans ??
+        r.key,
+      options
+    );
 
     const whyRaw =
       r.why_others_are_wrong && typeof r.why_others_are_wrong === 'object'
         ? (r.why_others_are_wrong as Record<string, string | null>)
-        : undefined;
+        : r.option_explanations && typeof r.option_explanations === 'object'
+          ? (r.option_explanations as Record<string, string | null>)
+          : undefined;
+
+    const chapterCandidate =
+      (typeof r.chapter === 'string' && r.chapter.trim()) ||
+      (typeof r.chapter_name === 'string' && r.chapter_name.trim()) ||
+      (typeof r.topic === 'string' && r.topic.trim()) ||
+      (typeof r.subject === 'string' && r.subject.trim()) ||
+      (typeof r.section === 'string' && r.section.trim()) ||
+      inheritedChapter ||
+      cleanChapterFromPath(sourceFile);
+
+    const explanationRaw = r.explanation ?? r.rationale ?? r.solution ?? r.discussion;
+    const numVal =
+      typeof r.number === 'number'
+        ? r.number
+        : typeof r.number === 'string' && /^\d+$/.test(r.number.trim())
+          ? Number(r.number.trim())
+          : idx + 1;
 
     questions.push({
       id,
-      chapter: String(r.chapter ?? r.topic ?? r.subject ?? 'General').trim() || 'General',
-      number: typeof r.number === 'number' ? r.number : idx + 1,
-      pdf_page: typeof r.pdf_page === 'number' ? r.pdf_page : undefined,
-      question: stem,
+      chapter: chapterCandidate.trim() || 'General',
+      number: numVal,
+      pdf_page:
+        typeof r.pdf_page === 'number'
+          ? r.pdf_page
+          : typeof r.page === 'number'
+            ? r.page
+            : undefined,
+      question: stem || 'Refer to the attached image and select the best answer.',
       options,
       correct_answer: correctAnswer,
       correct_answer_text:
         typeof r.correct_answer_text === 'string'
           ? r.correct_answer_text
           : options[correctAnswer],
-      explanation: typeof r.explanation === 'string' ? r.explanation : undefined,
+      explanation: typeof explanationRaw === 'string' ? explanationRaw : undefined,
       why_others_are_wrong: whyRaw,
-      question_images: normalizeImageList(r.question_images ?? r.images, id, 'Q', embeddedImages),
-      explanation_images: normalizeImageList(r.explanation_images, id, 'E', embeddedImages),
-      notes: Array.isArray(r.notes) ? r.notes.map(String).filter(Boolean) : [],
+      question_images: qImages,
+      explanation_images: eImages,
+      notes: Array.isArray(r.notes)
+        ? r.notes.map(String).filter(Boolean)
+        : typeof r.note === 'string' && r.note.trim()
+          ? [r.note.trim()]
+          : [],
+      source_file: sourceFile,
     });
   });
 
-  if (questions.length === 0) {
-    throw new Error('No valid MCQ entries found in the JSON file.');
+  if (questions.length === 0 && duplicatesMerged === 0) {
+    throw new Error('No valid MCQ entries found in the uploaded file(s).');
   }
-  return questions;
+
+  const skippedReasons = Array.from(skippedReasonCounts.entries()).map(
+    ([reason, count]) => `${count} skipped (${reason})`
+  );
+
+  return {
+    questions,
+    duplicatesMerged,
+    skippedCount,
+    skippedReasons,
+  };
 }
 
 function computeDeckStats(
@@ -190,7 +631,11 @@ function computeDeckStats(
   let matched = 0;
   for (const ref of referencedSet) {
     const base = getBasename(ref);
-    if (availableKeys.has(ref) || availableKeys.has(`__base__/${base}`) || availableKeys.has(base)) {
+    if (
+      availableKeys.has(ref) ||
+      availableKeys.has(`__base__/${base}`) ||
+      availableKeys.has(base)
+    ) {
       matched++;
     }
   }
@@ -209,168 +654,256 @@ function stripCommonPrefix(path: string): string {
   return norm;
 }
 
+interface JsonCandidate {
+  name: string;
+  text: string;
+}
+
+function extractEntriesFromCandidates(candidates: JsonCandidate[]): {
+  rawEntries: RawExtractedEntry[];
+  fileCounts: Array<{ name: string; count: number }>;
+  jsonFilesRead: number;
+  jsonFilesSkipped: number;
+  parseErrors: string[];
+} {
+  const rawEntries: RawExtractedEntry[] = [];
+  const fileCounts: Array<{ name: string; count: number }> = [];
+  const parseErrors: string[] = [];
+  let jsonFilesRead = 0;
+  let jsonFilesSkipped = 0;
+
+  // Sort deterministically by filename (natural numeric sort so ch2 comes before ch10)
+  const sorted = [...candidates].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+  );
+
+  // Move likely combined/master JSONs first so chapter names & IDs stay consistent
+  const ordered = [
+    ...sorted.filter((c) => !META_FILENAME_REGEX.test(c.name)),
+    ...sorted.filter((c) => META_FILENAME_REGEX.test(c.name)),
+  ];
+
+  for (const cand of ordered) {
+    if (META_FILENAME_REGEX.test(cand.name) && sorted.length > 1) {
+      jsonFilesSkipped++;
+      continue;
+    }
+    try {
+      const roots = parseFlexibleJson(cand.text);
+      const before = rawEntries.length;
+      const fallbackChapter =
+        ordered.length > 1 ? cleanChapterFromPath(cand.name) : undefined;
+      for (const root of roots) {
+        collectRawQuestions(root, cand.name, fallbackChapter, rawEntries);
+      }
+      const added = rawEntries.length - before;
+      if (added > 0) {
+        jsonFilesRead++;
+        fileCounts.push({ name: cand.name.split('/').pop() || cand.name, count: added });
+      } else {
+        jsonFilesSkipped++;
+      }
+    } catch (err) {
+      jsonFilesSkipped++;
+      parseErrors.push(
+        `${cand.name.split('/').pop()}: ${err instanceof Error ? err.message : 'Invalid JSON'}`
+      );
+    }
+  }
+
+  return { rawEntries, fileCounts, jsonFilesRead, jsonFilesSkipped, parseErrors };
+}
+
 export async function importCompiledFiles(
   fileList: File[] | FileList,
-  onProgress?: (p: ImportProgress) => void
+  onProgress?: (p: ImportProgress) => void,
+  options?: { mergeIntoDeckId?: string }
 ): Promise<ImportResult> {
   const files = Array.from(fileList).filter((f) => !f.name.startsWith('.'));
   if (files.length === 0) {
     throw new Error('No files selected.');
   }
 
-  // Case 1: Single ZIP archive containing JSON + optional images
-  if (files.length === 1 && files[0].name.toLowerCase().endsWith('.zip')) {
-    return importZipBundle(files[0], onProgress);
-  }
-
-  // Check if a zip exists among dropped files
-  const zipFile = files.find((f) => f.name.toLowerCase().endsWith('.zip'));
-  const jsonFiles = files.filter((f) => f.name.toLowerCase().endsWith('.json'));
+  const zipFiles = files.filter((f) => f.name.toLowerCase().endsWith('.zip'));
+  const jsonFiles = files.filter((f) => /\.(json|jsonl|ndjson)$/i.test(f.name));
   const imageFiles = files.filter((f) => IMAGE_EXT_REGEX.test(f.name));
 
-  if (zipFile && jsonFiles.length === 0) {
-    return importZipBundle(zipFile, onProgress);
+  // Case: one or more ZIP archives + optional extra JSON/image files
+  const jsonCandidates: JsonCandidate[] = [];
+  const images: Array<{ path: string; blob: Blob; mimeType?: string }> = [];
+
+  for (let z = 0; z < zipFiles.length; z++) {
+    const zipFile = zipFiles[z];
+    onProgress?.({
+      stage: 'reading',
+      message:
+        zipFiles.length > 1
+          ? `Opening ${zipFile.name} (${z + 1}/${zipFiles.length})…`
+          : `Opening ${zipFile.name}…`,
+      current: z,
+      total: zipFiles.length,
+    });
+    const zip = await JSZip.loadAsync(zipFile);
+
+    const zipJsonEntries: JSZip.JSZipObject[] = [];
+    const zipImageEntries: JSZip.JSZipObject[] = [];
+
+    zip.forEach((relPath, entry) => {
+      if (entry.dir) return;
+      const base = relPath.split('/').pop() || '';
+      if (relPath.includes('__MACOSX/') || base.startsWith('.')) return;
+      if (/\.(json|jsonl|ndjson)$/i.test(relPath)) {
+        zipJsonEntries.push(entry);
+      } else if (IMAGE_EXT_REGEX.test(relPath)) {
+        zipImageEntries.push(entry);
+      }
+    });
+
+    for (let i = 0; i < zipJsonEntries.length; i++) {
+      const entry = zipJsonEntries[i];
+      onProgress?.({
+        stage: 'reading',
+        message:
+          zipJsonEntries.length > 1
+            ? `Reading JSON files (${i + 1} / ${zipJsonEntries.length})…`
+            : `Reading ${entry.name.split('/').pop()}…`,
+        current: i + 1,
+        total: zipJsonEntries.length,
+      });
+      const text = await entry.async('string');
+      jsonCandidates.push({ name: entry.name, text });
+    }
+
+    for (let i = 0; i < zipImageEntries.length; i++) {
+      const entry = zipImageEntries[i];
+      onProgress?.({
+        stage: 'reading',
+        message: `Extracting images (${i + 1} / ${zipImageEntries.length})…`,
+        current: i + 1,
+        total: zipImageEntries.length,
+      });
+      const rawBlob = await entry.async('blob');
+      const mimeType = guessMime(entry.name);
+      const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mimeType });
+      images.push({
+        path: stripCommonPrefix(entry.name),
+        blob: typedBlob,
+        mimeType,
+      });
+    }
   }
 
-  if (jsonFiles.length === 0) {
-    throw new Error('Include a .json question bank file or a compiled .zip bundle.');
-  }
-
-  // Pick largest JSON file (most likely the main question bank)
-  const mainJson = [...jsonFiles].sort((a, b) => b.size - a.size)[0];
-  onProgress?.({ stage: 'reading', message: `Reading ${mainJson.name}…`, current: 0, total: 1 });
-  const text = await mainJson.text();
-
-  const images = imageFiles.map((f) => {
+  // Also include loose JSON files selected alongside or without a ZIP
+  for (let i = 0; i < jsonFiles.length; i++) {
+    const f = jsonFiles[i];
+    onProgress?.({
+      stage: 'reading',
+      message: `Reading ${f.name}…`,
+      current: i + 1,
+      total: jsonFiles.length,
+    });
     const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-    return {
+    jsonCandidates.push({ name: rel, text: await f.text() });
+  }
+
+  // Loose image files
+  for (const f of imageFiles) {
+    const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+    images.push({
       path: stripCommonPrefix(rel),
       blob: f,
       mimeType: f.type || guessMime(f.name),
-    };
-  });
-
-  return finalizeImport({
-    deckName: cleanDeckName(mainJson.name),
-    sourceFileName: mainJson.name,
-    rawJsonText: text,
-    images,
-    onProgress,
-  });
-}
-
-async function importZipBundle(
-  zipFile: File,
-  onProgress?: (p: ImportProgress) => void
-): Promise<ImportResult> {
-  onProgress?.({ stage: 'reading', message: `Opening ${zipFile.name}…`, current: 0, total: 1 });
-  const zip = await JSZip.loadAsync(zipFile);
-
-  const jsonEntries: JSZip.JSZipObject[] = [];
-  const imageEntries: JSZip.JSZipObject[] = [];
-
-  zip.forEach((relPath, entry) => {
-    if (entry.dir) return;
-    if (relPath.includes('__MACOSX/') || relPath.split('/').pop()?.startsWith('.')) return;
-    if (relPath.toLowerCase().endsWith('.json')) {
-      jsonEntries.push(entry);
-    } else if (IMAGE_EXT_REGEX.test(relPath)) {
-      imageEntries.push(entry);
-    }
-  });
-
-  if (jsonEntries.length === 0) {
-    throw new Error('No .json question bank was found inside this ZIP bundle.');
-  }
-
-  // Read JSON candidates and pick the largest non-manifest one
-  let chosenEntry = jsonEntries[0];
-  let bestText = '';
-  for (const entry of jsonEntries) {
-    const text = await entry.async('string');
-    if (text.length > bestText.length) {
-      bestText = text;
-      chosenEntry = entry;
-    }
-  }
-
-  const images: Array<{ path: string; blob: Blob; mimeType?: string }> = [];
-  for (let i = 0; i < imageEntries.length; i++) {
-    const entry = imageEntries[i];
-    onProgress?.({
-      stage: 'reading',
-      message: `Extracting images (${i + 1} / ${imageEntries.length})…`,
-      current: i + 1,
-      total: imageEntries.length,
-    });
-    const rawBlob = await entry.async('blob');
-    const mimeType = guessMime(entry.name);
-    const typedBlob = rawBlob.type ? rawBlob : new Blob([rawBlob], { type: mimeType });
-    images.push({
-      path: stripCommonPrefix(entry.name),
-      blob: typedBlob,
-      mimeType,
     });
   }
 
-  const deckName = cleanDeckName(
-    zipFile.name || chosenEntry.name.split('/').pop() || 'Question Bank'
-  );
+  if (jsonCandidates.length === 0) {
+    throw new Error('No .json question bank file was found in the selected files or ZIP.');
+  }
+
+  const primaryName =
+    zipFiles[0]?.name || jsonFiles[0]?.name || jsonCandidates[0]?.name || 'Question Bank';
 
   return finalizeImport({
-    deckName,
-    sourceFileName: zipFile.name,
-    rawJsonText: bestText,
+    deckName: cleanDeckName(primaryName),
+    sourceFileName: primaryName,
+    jsonCandidates,
     images,
     onProgress,
+    mergeIntoDeckId: options?.mergeIntoDeckId,
   });
 }
 
 async function finalizeImport({
   deckName,
   sourceFileName,
-  rawJsonText,
+  jsonCandidates,
   images,
   onProgress,
-  explicitId,
+  mergeIntoDeckId,
 }: {
   deckName: string;
   sourceFileName: string;
-  rawJsonText: string;
+  jsonCandidates: JsonCandidate[];
   images: Array<{ path: string; blob: Blob; mimeType?: string }>;
   onProgress?: (p: ImportProgress) => void;
-  explicitId?: string;
+  mergeIntoDeckId?: string;
 }): Promise<ImportResult> {
-  onProgress?.({ stage: 'parsing', message: 'Parsing questions and chapters…', current: 0, total: 1 });
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJsonText);
-  } catch {
-    throw new Error('The JSON file could not be parsed. Please check its formatting.');
+  onProgress?.({
+    stage: 'parsing',
+    message: `Scanning ${jsonCandidates.length} JSON ${jsonCandidates.length === 1 ? 'file' : 'files'} for all MCQs…`,
+    current: 0,
+    total: 1,
+  });
+
+  const extraction = extractEntriesFromCandidates(jsonCandidates);
+  if (extraction.rawEntries.length === 0) {
+    const hint =
+      extraction.parseErrors.length > 0
+        ? ` (${extraction.parseErrors[0]})`
+        : '';
+    throw new Error(`No MCQ questions could be detected in the JSON files.${hint}`);
   }
 
-  const rawList = extractQuestionsArray(parsed);
+  const existingDeck = mergeIntoDeckId ? await getDeck(mergeIntoDeckId) : undefined;
+  const existingQuestions = existingDeck ? await getDeckQuestions(existingDeck.id) : [];
+  const existingIds = new Set(existingQuestions.map((q) => q.id));
+  const existingFingerprints = new Set(
+    existingQuestions.map((q) => normalizeFingerprint(q.question, q.options, q.question_images))
+  );
+
   const embeddedImages: Array<{ path: string; blob: Blob; mimeType?: string }> = [];
-  const questions = normalizeQuestions(rawList, embeddedImages);
+  const normalized = normalizeRawEntries(
+    extraction.rawEntries,
+    embeddedImages,
+    existingIds,
+    existingFingerprints
+  );
+
   const allImages = [...images, ...embeddedImages];
+  const deckId =
+    existingDeck?.id || `deck-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-  const deckId = explicitId || `deck-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-
-  onProgress?.({
-    stage: 'saving_questions',
-    message: `Saving ${questions.length.toLocaleString()} questions for offline use…`,
-    current: 0,
-    total: questions.length,
-  });
-
-  await saveQuestionsBatch(deckId, questions, (saved, total) => {
+  if (normalized.questions.length > 0) {
     onProgress?.({
       stage: 'saving_questions',
-      message: `Saving questions (${saved.toLocaleString()} / ${total.toLocaleString()})…`,
-      current: saved,
-      total,
+      message: `Saving ${normalized.questions.length.toLocaleString()} questions for offline use…`,
+      current: 0,
+      total: normalized.questions.length,
     });
-  });
+    await saveQuestionsBatch(
+      deckId,
+      normalized.questions,
+      (saved, total) => {
+        onProgress?.({
+          stage: 'saving_questions',
+          message: `Saving questions (${saved.toLocaleString()} / ${total.toLocaleString()})…`,
+          current: saved,
+          total,
+        });
+      },
+      existingQuestions.length
+    );
+  }
 
   if (allImages.length > 0) {
     onProgress?.({
@@ -389,30 +922,72 @@ async function finalizeImport({
     });
   }
 
+  const finalQuestions = [...existingQuestions, ...normalized.questions];
   const availableKeys = await getDeckImageKeys(deckId);
-  const stats = computeDeckStats(questions, availableKeys);
-  const now = Date.now();
-  const deck: DeckMeta = {
-    id: deckId,
-    name: deckName,
-    createdAt: now,
-    updatedAt: now,
-    questionCount: questions.length,
-    chapterCount: stats.chapters.length,
-    chapters: stats.chapters,
-    imageCount: allImages.length,
-    referencedImageCount: stats.referencedImages,
-    sourceFileName,
+  const stats = computeDeckStats(finalQuestions, availableKeys);
+  const uniqueImageCount = Array.from(availableKeys).filter((k) => !k.startsWith('__base__/')).length;
+
+  const diagnostics: ImportDiagnostics = {
+    totalFound: extraction.rawEntries.length,
+    loadedCount: normalized.questions.length,
+    duplicatesMerged: normalized.duplicatesMerged,
+    skippedCount: normalized.skippedCount,
+    skippedReasons: [...normalized.skippedReasons, ...extraction.parseErrors],
+    jsonFilesRead: extraction.jsonFilesRead,
+    jsonFilesSkipped: extraction.jsonFilesSkipped,
+    files: extraction.fileCounts,
+    importedAt: Date.now(),
   };
 
+  const now = Date.now();
+  const deck: DeckMeta = existingDeck
+    ? {
+        ...existingDeck,
+        updatedAt: now,
+        questionCount: finalQuestions.length,
+        chapterCount: stats.chapters.length,
+        chapters: stats.chapters,
+        imageCount: uniqueImageCount,
+        referencedImageCount: stats.referencedImages,
+        matchedImageCount: stats.matchedImages,
+        missingImageCount: stats.missingImages,
+        sourceFilesCount: (existingDeck.sourceFilesCount ?? 1) + extraction.jsonFilesRead,
+        lastImportSummary: diagnostics,
+      }
+    : {
+        id: deckId,
+        name: deckName,
+        createdAt: now,
+        updatedAt: now,
+        questionCount: finalQuestions.length,
+        chapterCount: stats.chapters.length,
+        chapters: stats.chapters,
+        imageCount: uniqueImageCount,
+        referencedImageCount: stats.referencedImages,
+        matchedImageCount: stats.matchedImages,
+        missingImageCount: stats.missingImages,
+        sourceFileName,
+        sourceFilesCount: extraction.jsonFilesRead,
+        lastImportSummary: diagnostics,
+      };
+
   await saveDeckMeta(deck);
-  onProgress?.({ stage: 'done', message: 'Saved and ready offline.', current: 1, total: 1 });
+  onProgress?.({
+    stage: 'done',
+    message: existingDeck
+      ? `Added ${normalized.questions.length.toLocaleString()} new MCQs to ${existingDeck.name}.`
+      : `Loaded ${normalized.questions.length.toLocaleString()} of ${extraction.rawEntries.length.toLocaleString()} MCQs.`,
+    current: 1,
+    total: 1,
+  });
 
   return {
     deck,
     matchedImages: stats.matchedImages,
     missingImages: stats.missingImages,
     totalImagesSaved: allImages.length,
+    diagnostics,
+    mergedIntoExisting: Boolean(existingDeck),
   };
 }
 
@@ -485,15 +1060,33 @@ export async function attachImagesToDeck(
     updatedAt: Date.now(),
     imageCount: uniqueImageCount,
     referencedImageCount: stats.referencedImages,
+    matchedImageCount: stats.matchedImages,
+    missingImageCount: stats.missingImages,
   };
   await saveDeckMeta(updated);
 
-  onProgress?.({ stage: 'done', message: `Attached ${images.length.toLocaleString()} images.`, current: 1, total: 1 });
+  onProgress?.({
+    stage: 'done',
+    message: `Attached ${images.length.toLocaleString()} images.`,
+    current: 1,
+    total: 1,
+  });
   return {
     deck: updated,
     matchedImages: stats.matchedImages,
     missingImages: stats.missingImages,
     totalImagesSaved: images.length,
+    diagnostics: deck.lastImportSummary ?? {
+      totalFound: deck.questionCount,
+      loadedCount: deck.questionCount,
+      duplicatesMerged: 0,
+      skippedCount: 0,
+      skippedReasons: [],
+      jsonFilesRead: 0,
+      jsonFilesSkipped: 0,
+      files: [],
+      importedAt: Date.now(),
+    },
   };
 }
 
@@ -501,7 +1094,7 @@ export async function exportProgressBackup(deck: DeckMeta): Promise<void> {
   const progressMap = await getDeckProgress(deck.id);
   const payload = {
     app: 'MedDeck Offline',
-    version: 1,
+    version: 2,
     deckId: deck.id,
     deckName: deck.name,
     exportedAt: new Date().toISOString(),
@@ -513,7 +1106,7 @@ export async function exportProgressBackup(deck: DeckMeta): Promise<void> {
 
 export async function importProgressBackup(deckId: string, file: File): Promise<number> {
   const text = await file.text();
-  const parsed = JSON.parse(text) as { progress?: Partial<QuestionProgress>[] };
+  const parsed = JSON.parse(stripBom(text)) as { progress?: Partial<QuestionProgress>[] };
   if (!parsed || !Array.isArray(parsed.progress)) {
     throw new Error('This file does not look like a MedDeck progress backup.');
   }
@@ -526,6 +1119,8 @@ export async function importProgressBackup(deckId: string, file: File): Promise<
       selectedOption: p.selectedOption,
       isCorrect: p.isCorrect,
       attempts: p.attempts ?? (p.selectedOption ? 1 : 0),
+      streak: p.streak ?? (p.isCorrect ? 1 : 0),
+      confidence: p.confidence,
       flagged: Boolean(p.flagged),
       note: p.note ?? '',
       answeredAt: p.answeredAt,
@@ -558,7 +1153,10 @@ export async function exportCompiledZip(
   }));
 
   const zip = new JSZip();
-  zip.file(`${deck.name.toLowerCase().replace(/\s+/g, '_')}.json`, JSON.stringify(cleanQuestions, null, 2));
+  zip.file(
+    `${deck.name.toLowerCase().replace(/\s+/g, '_')}.json`,
+    JSON.stringify(cleanQuestions, null, 2)
+  );
 
   const images = await getDeckImagesForExport(deck.id);
   images.forEach((img) => {
@@ -568,6 +1166,66 @@ export async function exportCompiledZip(
   onProgress?.('Compressing bundle…');
   const blob = await zip.generateAsync({ type: 'blob' });
   triggerDownload(blob, `${deck.name.toLowerCase().replace(/\s+/g, '_')}_bundle.zip`);
+}
+
+export function exportStudySheetMarkdown(
+  deck: DeckMeta,
+  questions: Question[],
+  progressMap: Map<string, QuestionProgress>,
+  filter: 'flagged' | 'noted' | 'incorrect'
+): number {
+  const selected = questions.filter((q) => {
+    const p = progressMap.get(q.id);
+    if (!p) return false;
+    if (filter === 'flagged') return p.flagged;
+    if (filter === 'noted') return Boolean(p.note?.trim());
+    return Boolean(p.selectedOption && p.isCorrect === false);
+  });
+  if (selected.length === 0) return 0;
+
+  const titleMap = {
+    flagged: 'Flagged Questions',
+    noted: 'Personal Study Notes',
+    incorrect: 'Missed Questions Review',
+  };
+
+  const lines: string[] = [
+    `# ${deck.name} — ${titleMap[filter]}`,
+    ``,
+    `Exported: ${new Date().toLocaleDateString()} · ${selected.length} questions`,
+    ``,
+    `---`,
+    ``,
+  ];
+
+  selected.forEach((q, idx) => {
+    const p = progressMap.get(q.id);
+    lines.push(`## ${idx + 1}. [${q.id}] ${q.chapter}`);
+    lines.push(``);
+    lines.push(q.question);
+    lines.push(``);
+    for (const [k, v] of Object.entries(q.options)) {
+      const mark = k === q.correct_answer ? ' ✓' : '';
+      lines.push(`- **${k}.** ${v}${mark}`);
+    }
+    lines.push(``);
+    lines.push(`**Correct Answer:** ${q.correct_answer}${q.options[q.correct_answer] ? ` — ${q.options[q.correct_answer]}` : ''}`);
+    if (q.explanation) {
+      lines.push(``);
+      lines.push(`**Explanation:** ${q.explanation}`);
+    }
+    if (p?.note?.trim()) {
+      lines.push(``);
+      lines.push(`> **My Note:** ${p.note.trim()}`);
+    }
+    lines.push(``);
+    lines.push(`---`);
+    lines.push(``);
+  });
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  triggerDownload(blob, `${deck.name.toLowerCase().replace(/\s+/g, '_')}_${filter}.md`);
+  return selected.length;
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

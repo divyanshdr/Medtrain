@@ -12,6 +12,7 @@ export interface Question {
   question_images: string[];
   explanation_images: string[];
   notes?: string[];
+  source_file?: string;
 }
 
 export interface StoredQuestion extends Question {
@@ -20,9 +21,22 @@ export interface StoredQuestion extends Question {
   order: number;
 }
 
+export interface ImportDiagnostics {
+  totalFound: number;
+  loadedCount: number;
+  duplicatesMerged: number;
+  skippedCount: number;
+  skippedReasons: string[];
+  jsonFilesRead: number;
+  jsonFilesSkipped: number;
+  files: Array<{ name: string; count: number }>;
+  importedAt: number;
+}
+
 export interface DeckMeta {
   id: string;
   name: string;
+  subject?: string;
   createdAt: number;
   updatedAt: number;
   questionCount: number;
@@ -30,9 +44,13 @@ export interface DeckMeta {
   chapters: Array<{ name: string; count: number }>;
   imageCount: number;
   referencedImageCount: number;
+  matchedImageCount?: number;
+  missingImageCount?: number;
   sourceFileName: string;
+  sourceFilesCount?: number;
   lastQuestionId?: string;
   lastChapter?: string;
+  lastImportSummary?: ImportDiagnostics;
 }
 
 export interface QuestionProgress {
@@ -42,14 +60,36 @@ export interface QuestionProgress {
   selectedOption?: string;
   isCorrect?: boolean;
   attempts: number;
+  streak?: number;
+  confidence?: 'again' | 'hard' | 'good';
   flagged: boolean;
   note: string;
   answeredAt?: number;
   updatedAt: number;
 }
 
+export interface ExamRecord {
+  id: string;
+  deckId: string;
+  title: string;
+  total: number;
+  answered: number;
+  correct: number;
+  accuracy: number;
+  durationSeconds: number;
+  completedAt: number;
+  questionIds: string[];
+}
+
 export type SessionMode = 'study' | 'exam';
-export type SessionFilter = 'all' | 'unanswered' | 'incorrect' | 'flagged' | 'with_images' | 'noted';
+export type SessionFilter =
+  | 'all'
+  | 'unanswered'
+  | 'incorrect'
+  | 'flagged'
+  | 'with_images'
+  | 'noted'
+  | 'needs_review';
 
 export interface ActiveSession {
   id: string;
@@ -62,6 +102,9 @@ export interface ActiveSession {
   examAnswers: Record<string, string>;
   examFlags: Record<string, boolean>;
   durationSeconds?: number;
+  timeLimitSeconds?: number;
+  shuffleOptions?: boolean;
+  eliminatedOptions?: Record<string, string[]>;
 }
 
 export interface ImportProgress {
@@ -76,6 +119,8 @@ export interface ImportResult {
   matchedImages: number;
   missingImages: number;
   totalImagesSaved: number;
+  diagnostics: ImportDiagnostics;
+  mergedIntoExisting?: boolean;
 }
 
 export type TabKey = 'library' | 'chapters' | 'review' | 'settings';

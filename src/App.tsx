@@ -10,6 +10,7 @@ import {
 import type {
   ActiveSession,
   DeckMeta,
+  ExamRecord,
   ImportResult,
   QuestionProgress,
   SessionFilter,
@@ -20,15 +21,18 @@ import type {
 import {
   clearDeckProgress,
   deleteDeck,
+  getDeckExamHistory,
   getDeckProgress,
   getDeckQuestions,
   listDecks,
   saveDeckMeta,
+  saveExamRecord,
   saveProgressItem,
+  updateDeckDetails,
 } from './lib/db';
 import { importCompiledFiles } from './lib/importer';
-import { useFontSize, useTheme } from './hooks/usePWA';
-import { OfflineBanner } from './components/IconsAndBadges';
+import { useAppUpdate, useDailyGoal, useFontSize, useTheme } from './hooks/usePWA';
+import { OfflineBanner, UpdateBanner } from './components/IconsAndBadges';
 import { ImportModal } from './components/ImportModal';
 import { LibraryView } from './components/LibraryView';
 import { ChaptersView } from './components/ChaptersView';
@@ -50,22 +54,27 @@ function shuffleArray<T>(arr: T[]): T[] {
 export default function App() {
   const { theme, setTheme } = useTheme();
   const { fontSize, setFontSize } = useFontSize();
+  const { dailyGoal, setDailyGoal } = useDailyGoal();
 
   const [booting, setBooting] = useState(true);
   const [decks, setDecks] = useState<DeckMeta[]>([]);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<StoredQuestion[]>([]);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
+  const [examHistory, setExamHistory] = useState<ExamRecord[]>([]);
   const [tab, setTab] = useState<TabKey>('library');
   const [session, setSession] = useState<ActiveSession | null>(null);
   const [importModal, setImportModal] = useState<{
     open: boolean;
-    mode: 'bundle' | 'attach_images';
+    mode: 'bundle' | 'attach_images' | 'merge';
   }>({ open: false, mode: 'bundle' });
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragDepthRef = useRef(0);
+
+  const isInActiveExam = Boolean(session && session.mode === 'exam' && !session.submittedAt);
+  const appUpdate = useAppUpdate({ suppressAutoReload: isInActiveExam });
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -73,7 +82,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 3200);
+    const id = setTimeout(() => setToast(null), 3400);
     return () => clearTimeout(id);
   }, [toast]);
 
@@ -89,12 +98,14 @@ export default function App() {
   }, [questions]);
 
   const loadDeckData = useCallback(async (deckId: string) => {
-    const [qs, prog] = await Promise.all([
+    const [qs, prog, history] = await Promise.all([
       getDeckQuestions(deckId),
       getDeckProgress(deckId),
+      getDeckExamHistory(deckId),
     ]);
     setQuestions(qs);
     setProgressMap(prog);
+    setExamHistory(history);
   }, []);
 
   const refreshDecks = useCallback(
@@ -116,6 +127,7 @@ export default function App() {
       } else {
         setQuestions([]);
         setProgressMap(new Map());
+        setExamHistory([]);
       }
     },
     [loadDeckData]
@@ -147,16 +159,28 @@ export default function App() {
     await loadDeckData(deckId);
   };
 
+  const handleRenameDeck = async (deckId: string, name: string, subject: string) => {
+    const updated = await updateDeckDetails(deckId, {
+      name,
+      subject: subject || undefined,
+    });
+    if (updated) {
+      setDecks((prev) => prev.map((d) => (d.id === deckId ? updated : d)));
+      showToast('Bank details updated.');
+    }
+  };
+
   const handleImportSuccess = async (result: ImportResult) => {
     await refreshDecks(result.deck.id);
     setImageVersion((v) => v + 1);
+    const { loadedCount, totalFound } = result.diagnostics;
     if (result.totalImagesSaved > 0) {
       showToast(
-        `Saved ${result.deck.questionCount.toLocaleString()} Qs · ${result.matchedImages.toLocaleString()} images matched`
+        `Loaded ${loadedCount.toLocaleString()} of ${totalFound.toLocaleString()} Qs · ${result.matchedImages.toLocaleString()} images matched`
       );
     } else {
       showToast(
-        `Saved ${result.deck.questionCount.toLocaleString()} Qs offline${
+        `Loaded ${result.deck.questionCount.toLocaleString()} Qs offline${
           result.missingImages > 0 ? ' · Attach images anytime' : ''
         }`
       );
@@ -183,7 +207,8 @@ export default function App() {
     title: string,
     questionIds: string[],
     mode: SessionMode = 'study',
-    startIndex = 0
+    startIndex = 0,
+    extras?: { shuffleOptions?: boolean; timeLimitSeconds?: number }
   ) => {
     if (questionIds.length === 0) {
       showToast('No questions match that filter yet.');
@@ -198,6 +223,8 @@ export default function App() {
       startedAt: Date.now(),
       examAnswers: {},
       examFlags: {},
+      shuffleOptions: extras?.shuffleOptions,
+      timeLimitSeconds: extras?.timeLimitSeconds,
     });
   };
 
@@ -250,7 +277,7 @@ export default function App() {
 
     if (kind === 'exam') {
       const pool = shuffleArray(questions.map((q) => q.id)).slice(0, 25);
-      openSession('Timed Exam', pool, 'exam');
+      openSession('Timed Exam', pool, 'exam', 0, { timeLimitSeconds: pool.length * 60 });
     }
   };
 
@@ -266,14 +293,18 @@ export default function App() {
     filter,
     chapters,
     shuffle,
+    shuffleOptions,
     limit,
+    timeLimitMinutes,
   }: {
     title: string;
     mode: SessionMode;
     filter: SessionFilter;
     chapters: string[];
     shuffle: boolean;
+    shuffleOptions: boolean;
     limit: number | null;
+    timeLimitMinutes: number | null;
   }) => {
     let pool = questions;
     if (chapters.length > 0) {
@@ -295,12 +326,24 @@ export default function App() {
       );
     } else if (filter === 'noted') {
       pool = pool.filter((q) => Boolean(progressMap.get(q.id)?.note?.trim()));
+    } else if (filter === 'needs_review') {
+      pool = pool.filter((q) => {
+        const p = progressMap.get(q.id);
+        return (
+          p?.confidence === 'again' ||
+          p?.confidence === 'hard' ||
+          Boolean(p?.selectedOption && p.isCorrect === false)
+        );
+      });
     }
 
     let ids = pool.map((q) => q.id);
     if (shuffle) ids = shuffleArray(ids);
     if (limit !== null) ids = ids.slice(0, limit);
-    openSession(title, ids, mode);
+    openSession(title, ids, mode, 0, {
+      shuffleOptions,
+      timeLimitSeconds: timeLimitMinutes ? timeLimitMinutes * 60 : undefined,
+    });
   };
 
   const upsertProgress = async (
@@ -316,6 +359,8 @@ export default function App() {
       selectedOption: prev?.selectedOption,
       isCorrect: prev?.isCorrect,
       attempts: prev?.attempts ?? 0,
+      streak: prev?.streak ?? 0,
+      confidence: prev?.confidence,
       flagged: prev?.flagged ?? false,
       note: prev?.note ?? '',
       answeredAt: prev?.answeredAt,
@@ -332,11 +377,12 @@ export default function App() {
 
   const handleAnswerStudy = async (question: StoredQuestion, option: string) => {
     const isCorrect = option === question.correct_answer;
-    const prevAttempts = progressMap.get(question.id)?.attempts ?? 0;
+    const prev = progressMap.get(question.id);
     await upsertProgress(question.id, {
       selectedOption: option,
       isCorrect,
-      attempts: prevAttempts + 1,
+      attempts: (prev?.attempts ?? 0) + 1,
+      streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
       answeredAt: Date.now(),
     });
     await persistLastPosition(question);
@@ -349,15 +395,20 @@ export default function App() {
     });
   };
 
+  const handleSetConfidence = async (
+    question: StoredQuestion,
+    confidence: 'again' | 'hard' | 'good'
+  ) => {
+    await upsertProgress(question.id, { confidence });
+  };
+
   const handleToggleFlag = async (question: StoredQuestion) => {
     const current = progressMap.get(question.id)?.flagged ?? false;
     const nextVal = !current;
     await upsertProgress(question.id, { flagged: nextVal });
     if (session?.mode === 'exam') {
       setSession((s) =>
-        s
-          ? { ...s, examFlags: { ...s.examFlags, [question.id]: nextVal } }
-          : null
+        s ? { ...s, examFlags: { ...s.examFlags, [question.id]: nextVal } } : null
       );
     }
   };
@@ -376,17 +427,40 @@ export default function App() {
     setSession((s) =>
       s ? { ...s, submittedAt: Date.now(), durationSeconds } : null
     );
-    for (const [qId, opt] of Object.entries(session.examAnswers)) {
+    let correctCount = 0;
+    const answerEntries = Object.entries(session.examAnswers);
+    for (const [qId, opt] of answerEntries) {
       const q = questionsById.get(qId);
       if (!q) continue;
-      const prevAttempts = progressMap.get(qId)?.attempts ?? 0;
+      const isCorrect = opt === q.correct_answer;
+      if (isCorrect) correctCount++;
+      const prev = progressMap.get(qId);
       await upsertProgress(qId, {
         selectedOption: opt,
-        isCorrect: opt === q.correct_answer,
-        attempts: prevAttempts + 1,
+        isCorrect,
+        attempts: (prev?.attempts ?? 0) + 1,
+        streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
         answeredAt: Date.now(),
       });
     }
+
+    const record: ExamRecord = {
+      id: `exam-${Date.now()}`,
+      deckId: activeDeck.id,
+      title: session.title,
+      total: session.questionIds.length,
+      answered: answerEntries.length,
+      correct: correctCount,
+      accuracy:
+        session.questionIds.length > 0
+          ? Math.round((correctCount / session.questionIds.length) * 100)
+          : 0,
+      durationSeconds,
+      completedAt: Date.now(),
+      questionIds: session.questionIds,
+    };
+    await saveExamRecord(record);
+    setExamHistory((prev) => [record, ...prev]);
   };
 
   const handleResetProgress = async (deckId: string) => {
@@ -466,6 +540,7 @@ export default function App() {
           onChangeIndex={handleChangeSessionIndex}
           onAnswerStudy={handleAnswerStudy}
           onResetQuestion={handleResetQuestion}
+          onSetConfidence={handleSetConfidence}
           onAnswerExam={(qId, opt) =>
             setSession((s) =>
               s ? { ...s, examAnswers: { ...s.examAnswers, [qId]: opt } } : null
@@ -482,6 +557,11 @@ export default function App() {
           targetDeck={activeDeck}
           onClose={() => setImportModal((m) => ({ ...m, open: false }))}
           onSuccess={handleImportSuccess}
+        />
+        <UpdateBanner
+          visible={appUpdate.updateAvailable}
+          onUpdate={appUpdate.applyUpdate}
+          onDismiss={appUpdate.dismissUpdate}
         />
         {toast && <Toast message={toast} elevated />}
       </div>
@@ -506,7 +586,7 @@ export default function App() {
       <div className="ios-ambient-bg" aria-hidden="true" />
       <OfflineBanner />
 
-      {/* Clean 3-Zone Liquid Glass Top Bar (48px mobile, 56px desktop) */}
+      {/* Clean 3-Zone Liquid Glass Top Bar */}
       <header className="ios-glass sticky top-0 z-30 border-b ios-separator pt-safe">
         <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 md:h-14">
           <button
@@ -562,7 +642,9 @@ export default function App() {
             activeDeck={activeDeck}
             questions={questions}
             progressMap={progressMap}
+            dailyGoal={dailyGoal}
             onSelectDeck={handleSelectDeck}
+            onRenameDeck={handleRenameDeck}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}
             onStartQuickSession={handleStartQuickSession}
             onGoToChapters={() => setTab('chapters')}
@@ -583,8 +665,10 @@ export default function App() {
             deck={activeDeck}
             questions={questions}
             progressMap={progressMap}
+            examHistory={examHistory}
             onOpenQuestionList={(title, ids) => openSession(title, ids, 'study')}
             onOpenImport={() => setImportModal({ open: true, mode: 'bundle' })}
+            onToast={showToast}
           />
         )}
         {tab === 'settings' && (
@@ -592,8 +676,17 @@ export default function App() {
             activeDeck={activeDeck}
             theme={theme}
             fontSize={fontSize}
+            dailyGoal={dailyGoal}
+            buildId={appUpdate.buildId}
+            buildTime={appUpdate.buildTime}
+            checkingUpdate={appUpdate.checking}
+            updateAvailable={appUpdate.updateAvailable}
+            lastCheckedAt={appUpdate.lastCheckedAt}
             onChangeTheme={setTheme}
             onChangeFontSize={setFontSize}
+            onChangeDailyGoal={setDailyGoal}
+            onCheckUpdate={() => appUpdate.checkForUpdate(true)}
+            onApplyUpdate={appUpdate.applyUpdate}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}
             onResetProgress={handleResetProgress}
             onDeleteDeck={handleDeleteDeck}
@@ -645,7 +738,7 @@ export default function App() {
               Drop to save offline
             </p>
             <p className="mt-1 text-sm text-[#5C5C60] dark:text-[#AEAEB2]">
-              Release your compiled ZIP bundle or JSON file to import immediately.
+              Release your compiled ZIP bundle or JSON files to import all MCQs immediately.
             </p>
           </div>
         </div>
@@ -657,6 +750,12 @@ export default function App() {
         targetDeck={activeDeck}
         onClose={() => setImportModal((m) => ({ ...m, open: false }))}
         onSuccess={handleImportSuccess}
+      />
+
+      <UpdateBanner
+        visible={appUpdate.updateAvailable}
+        onUpdate={appUpdate.applyUpdate}
+        onDismiss={appUpdate.dismissUpdate}
       />
 
       {toast && <Toast message={toast} />}

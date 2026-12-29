@@ -4,6 +4,8 @@ import {
   FileArchive,
   HardDrive,
   ImagePlus,
+  Layers,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -21,9 +23,18 @@ interface SettingsViewProps {
   activeDeck: DeckMeta | null;
   theme: ThemePref;
   fontSize: FontSizePref;
+  dailyGoal: number;
+  buildId: string;
+  buildTime: string;
+  checkingUpdate: boolean;
+  updateAvailable: boolean;
+  lastCheckedAt: number | null;
   onChangeTheme: (t: ThemePref) => void;
   onChangeFontSize: (f: FontSizePref) => void;
-  onOpenImport: (mode: 'bundle' | 'attach_images') => void;
+  onChangeDailyGoal: (g: number) => void;
+  onCheckUpdate: () => Promise<'updated' | 'latest' | 'offline'>;
+  onApplyUpdate: () => Promise<void>;
+  onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
   onResetProgress: (deckId: string) => Promise<void>;
   onDeleteDeck: (deckId: string) => Promise<void>;
   onProgressImported: () => Promise<void>;
@@ -34,8 +45,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   activeDeck,
   theme,
   fontSize,
+  dailyGoal,
+  buildId,
+  buildTime,
+  checkingUpdate,
+  updateAvailable,
+  lastCheckedAt,
   onChangeTheme,
   onChangeFontSize,
+  onChangeDailyGoal,
+  onCheckUpdate,
+  onApplyUpdate,
   onOpenImport,
   onResetProgress,
   onDeleteDeck,
@@ -85,6 +105,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleManualUpdateCheck = async () => {
+    if (updateAvailable) {
+      await onApplyUpdate();
+      return;
+    }
+    const status = await onCheckUpdate();
+    if (status === 'updated') {
+      onToast('New update found! Tap Update to reload.');
+    } else if (status === 'offline') {
+      onToast('You are offline. Will check again when connected.');
+    } else {
+      onToast('You are on the latest version.');
+    }
+  };
+
+  const formattedBuildDate = buildTime
+    ? new Date(buildTime).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : 'Development';
+
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
       <div>
@@ -92,14 +135,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Settings
         </h1>
         <p className="mt-0.5 text-sm text-[#636366] dark:text-[#AEAEB2]">
-          Appearance, offline storage, and backup tools.
+          Display, study goals, app updates, and offline bank management.
         </p>
       </div>
 
-      {/* Appearance */}
+      {/* Appearance & Study Goal */}
       <section>
         <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
-          Display
+          Display & Study Goal
         </p>
         <div className="ios-card overflow-hidden">
           <div className="flex flex-col gap-3 px-4 py-3.5 border-b ios-separator sm:flex-row sm:items-center sm:justify-between">
@@ -130,7 +173,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 px-4 py-3.5 border-b ios-separator sm:flex-row sm:items-center sm:justify-between">
             <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
               Reading text size
             </span>
@@ -157,16 +200,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ))}
             </div>
           </div>
+
+          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Daily question goal
+            </span>
+            <div className="grid grid-cols-5 rounded-[10px] bg-[#767680]/12 p-[3px] sm:w-64 dark:bg-[#2C2C2E]">
+              {[10, 20, 30, 50, 100].map((goal) => (
+                <button
+                  key={goal}
+                  type="button"
+                  onClick={() => onChangeDailyGoal(goal)}
+                  className={`min-h-[34px] rounded-[7px] text-xs font-semibold tabular-nums transition-all ${
+                    dailyGoal === goal
+                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                      : 'text-[#636366] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  {goal}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Offline & Install */}
+      {/* Offline App, Updates & Storage */}
       <section>
         <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
-          Offline App & Storage
+          Offline App & Updates
         </p>
-        <div className="ios-card overflow-hidden">
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b ios-separator">
+        <div className="ios-card overflow-hidden divide-y divide-[var(--separator)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]">
+                <RefreshCw className={`h-4 w-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  {updateAvailable ? 'Update ready to install' : 'App updates'}
+                </p>
+                <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                  Build {buildId.slice(0, 8)} · {formattedBuildDate}
+                  {lastCheckedAt ? ` · Checked ${new Date(lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={handleManualUpdateCheck}
+              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                updateAvailable
+                  ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
+                  : 'bg-[#767680]/12 text-[#1C1C1E] hover:bg-[#767680]/18 dark:bg-[#2C2C2E] dark:text-[#F5F5F7]'
+              }`}
+            >
+              {updateAvailable ? 'Update Now' : checkingUpdate ? 'Checking…' : 'Check Updates'}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <div className="flex min-w-0 items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#007AFF]/10 text-[#007AFF] dark:bg-[#0A84FF]/15 dark:text-[#409CFF]">
                 <HardDrive className="h-4 w-4" />
@@ -183,13 +277,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
           </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
             <div>
               <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
                 Install for offline launch
               </p>
               <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
-                Works directly on home screen without internet.
+                New pushes sync automatically when back online.
               </p>
             </div>
             <PWAInstallButton compact />
@@ -197,12 +292,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Active Bank Data Management */}
+      {/* Active Bank Diagnostics & Data Management */}
       {activeDeck && (
         <section>
           <p className="mb-2 px-1 text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
             {activeDeck.name}
           </p>
+
+          {/* Diagnostic Summary */}
+          <div className="ios-card mb-3 p-4 text-xs text-[#5C5C60] space-y-1 tabular-nums dark:text-[#AEAEB2]">
+            <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Bank summary
+            </p>
+            <p>
+              {activeDeck.questionCount.toLocaleString()} questions stored · {activeDeck.chapterCount} chapters ·{' '}
+              {(activeDeck.matchedImageCount ?? activeDeck.imageCount).toLocaleString()}
+              {activeDeck.referencedImageCount > 0
+                ? ` of ${activeDeck.referencedImageCount.toLocaleString()}`
+                : ''}{' '}
+              images matched
+            </p>
+            {activeDeck.lastImportSummary && (
+              <p>
+                Last import: found {activeDeck.lastImportSummary.totalFound.toLocaleString()} across{' '}
+                {activeDeck.lastImportSummary.jsonFilesRead} JSON{' '}
+                {activeDeck.lastImportSummary.jsonFilesRead === 1 ? 'file' : 'files'}
+                {activeDeck.lastImportSummary.duplicatesMerged > 0
+                  ? ` · ${activeDeck.lastImportSummary.duplicatesMerged} duplicates merged`
+                  : ''}
+                {activeDeck.lastImportSummary.skippedCount > 0
+                  ? ` · ${activeDeck.lastImportSummary.skippedCount} invalid skipped`
+                  : ''}
+              </p>
+            )}
+          </div>
+
           <input
             ref={backupInputRef}
             type="file"
@@ -216,9 +340,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
           <div className="ios-card overflow-hidden divide-y divide-[var(--separator)]">
             <SettingsRow
+              icon={<Layers className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />}
+              label="Add / merge more MCQs into this bank"
+              sublabel="Append new ZIP or JSON files without duplicates"
+              onClick={() => onOpenImport('merge')}
+            />
+            <SettingsRow
               icon={<ImagePlus className="h-4 w-4 text-[#007AFF] dark:text-[#409CFF]" />}
               label="Attach or update images"
-              sublabel={`${activeDeck.imageCount.toLocaleString()} of ${activeDeck.referencedImageCount.toLocaleString()} figures saved`}
+              sublabel={`${(activeDeck.matchedImageCount ?? activeDeck.imageCount).toLocaleString()} of ${activeDeck.referencedImageCount.toLocaleString()} figures matched`}
               onClick={() => onOpenImport('attach_images')}
             />
             <SettingsRow

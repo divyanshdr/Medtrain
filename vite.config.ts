@@ -5,12 +5,43 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const buildTimestamp = new Date().toISOString();
+const buildId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
 export default defineConfig(() => {
   return {
     base: './',
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+      __APP_BUILD_TIME__: JSON.stringify(buildTimestamp),
+    },
     plugins: [
       react(),
       tailwindcss(),
+      // Emit uncached version.json so installed PWAs detect every new push immediately
+      {
+        name: 'emit-app-version',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify(
+                {
+                  buildId,
+                  builtAt: buildTimestamp,
+                  app: 'MedDeck Offline',
+                },
+                null,
+                2
+              ),
+              'utf-8'
+            );
+          }
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         manifest: {
@@ -46,9 +77,17 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/version.json'],
           navigateFallback: 'index.html',
           runtimeCaching: [
+            {
+              urlPattern: /\/version\.json(\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

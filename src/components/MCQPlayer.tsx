@@ -11,6 +11,7 @@ import {
   Info,
   RotateCcw,
   StickyNote,
+  Strikethrough,
   X,
   XCircle,
 } from 'lucide-react';
@@ -34,11 +35,26 @@ interface MCQPlayerProps {
   onChangeIndex: (idx: number) => void;
   onAnswerStudy: (question: StoredQuestion, option: string) => void;
   onResetQuestion: (question: StoredQuestion) => void;
+  onSetConfidence: (question: StoredQuestion, confidence: 'again' | 'hard' | 'good') => void;
   onAnswerExam: (questionId: string, option: string) => void;
   onSubmitExam: () => void;
   onToggleFlag: (question: StoredQuestion) => void;
   onSaveNote: (question: StoredQuestion, note: string) => void;
   onAttachImages: () => void;
+}
+
+function deterministicShuffle<T>(items: T[], seedText: string): T[] {
+  let seed = 0;
+  for (let i = 0; i < seedText.length; i++) {
+    seed = (seed * 31 + seedText.charCodeAt(i)) >>> 0;
+  }
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
 }
 
 export const MCQPlayer: React.FC<MCQPlayerProps> = ({
@@ -52,6 +68,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   onChangeIndex,
   onAnswerStudy,
   onResetQuestion,
+  onSetConfidence,
   onAnswerExam,
   onSubmitExam,
   onToggleFlag,
@@ -65,6 +82,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const [noteDraft, setNoteDraft] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [forceShowExplanation, setForceShowExplanation] = useState(false);
+  const [eliminatedMap, setEliminatedMap] = useState<Record<string, string[]>>({});
+  const [autoSubmitted, setAutoSubmitted] = useState(false);
 
   const qId = session.questionIds[session.currentIndex];
   const question = questionsById.get(qId);
@@ -72,17 +91,24 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
   const isExam = session.mode === 'exam';
   const examSubmitted = Boolean(session.submittedAt);
+  const timeLimitSec = session.timeLimitSeconds;
 
-  // Timer for active exam
+  // Timer for active exam (counts up or down if timeLimitSeconds is set)
   useEffect(() => {
     if (!isExam || examSubmitted) return;
     const tick = () => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000)));
+      const elapsed = Math.max(0, Math.floor((Date.now() - session.startedAt) / 1000));
+      setElapsedSec(elapsed);
+      if (timeLimitSec && elapsed >= timeLimitSec && !autoSubmitted) {
+        setAutoSubmitted(true);
+        onSubmitExam();
+        setShowExamSummary(true);
+      }
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [isExam, examSubmitted, session.startedAt]);
+  }, [isExam, examSubmitted, session.startedAt, timeLimitSec, autoSubmitted, onSubmitExam]);
 
   // Reset per-question UI state
   useEffect(() => {
@@ -92,19 +118,21 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [qId]);
 
-  const selectedOption = isExam
-    ? session.examAnswers[qId]
-    : progress?.selectedOption;
-
+  const selectedOption = isExam ? session.examAnswers[qId] : progress?.selectedOption;
   const isRevealed = isExam ? examSubmitted : Boolean(selectedOption) || forceShowExplanation;
   const isFlagged = isExam
     ? Boolean(session.examFlags[qId] ?? progress?.flagged)
     : Boolean(progress?.flagged);
+  const eliminatedForQ = eliminatedMap[qId] ?? [];
 
   const optionEntries = useMemo(() => {
     if (!question) return [];
-    return Object.entries(question.options);
-  }, [question]);
+    const entries = Object.entries(question.options);
+    if (session.shuffleOptions && entries.length > 1) {
+      return deterministicShuffle(entries, `${session.id}::${question.id}`);
+    }
+    return entries;
+  }, [question, session.id, session.shuffleOptions]);
 
   const explanationBlocks = useMemo(
     () => parseExplanationBlocks(question?.explanation),
@@ -123,7 +151,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     [question]
   );
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (A–F, 1–6, arrows, Space/Enter next, F flag, E explain, N note, R retry)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -135,14 +163,27 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         onChangeIndex(session.currentIndex + 1);
       } else if (key === 'arrowleft' && session.currentIndex > 0) {
         onChangeIndex(session.currentIndex - 1);
+      } else if ((key === ' ' || key === 'enter') && isRevealed && session.currentIndex < session.questionIds.length - 1) {
+        e.preventDefault();
+        onChangeIndex(session.currentIndex + 1);
       } else if (key === 'f') {
         onToggleFlag(question);
+      } else if (key === 'n') {
+        setNoteOpen((v) => !v);
+      } else if (key === 'r' && !isExam && selectedOption) {
+        onResetQuestion(question);
       } else if (key === 'e' && !isExam) {
         setForceShowExplanation((v) => !v);
       } else if (!isRevealed || isExam) {
-        const letterMap: Record<string, string> = { '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
-        const chosen = letterMap[key] ?? (['a', 'b', 'c', 'd'].includes(key) ? key.toUpperCase() : '');
-        if (chosen && question.options[chosen] !== undefined) {
+        const numMap: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3, '5': 4, '6': 5 };
+        let chosen = '';
+        if (key in numMap && optionEntries[numMap[key]]) {
+          chosen = optionEntries[numMap[key]][0];
+        } else if (['a', 'b', 'c', 'd', 'e', 'f'].includes(key)) {
+          const upper = key.toUpperCase();
+          if (question.options[upper] !== undefined) chosen = upper;
+        }
+        if (chosen) {
           if (isExam && !examSubmitted) onAnswerExam(question.id, chosen);
           else if (!isExam && !selectedOption) onAnswerStudy(question, chosen);
         }
@@ -152,6 +193,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [
     question,
+    optionEntries,
     session.currentIndex,
     session.questionIds.length,
     isExam,
@@ -162,6 +204,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     showExamSummary,
     onChangeIndex,
     onToggleFlag,
+    onResetQuestion,
     onAnswerExam,
     onAnswerStudy,
   ]);
@@ -205,16 +248,30 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     }
   };
 
+  const toggleEliminate = (optKey: string) => {
+    setEliminatedMap((prev) => {
+      const list = prev[qId] ?? [];
+      const next = list.includes(optKey)
+        ? list.filter((k) => k !== optKey)
+        : [...list, optKey];
+      return { ...prev, [qId]: next };
+    });
+  };
+
   const handleSubmitExamConfirm = () => {
     onSubmitExam();
     setShowExamSummary(true);
   };
 
   const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    const safe = Math.max(0, sec);
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
+
+  const remainingSec = timeLimitSec ? Math.max(0, timeLimitSec - elapsedSec) : null;
+  const lowTime = remainingSec !== null && remainingSec <= 120;
 
   const examAnsweredCount = Object.keys(session.examAnswers).length;
   const examCorrectCount = session.questionIds.reduce((acc, id) => {
@@ -243,9 +300,16 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             </p>
             <p className="truncate text-[11px] text-[#636366] dark:text-[#AEAEB2]">
               {isExam && !examSubmitted ? (
-                <span className="inline-flex items-center gap-1 tabular-nums">
+                <span
+                  className={`inline-flex items-center gap-1 tabular-nums ${
+                    lowTime ? 'font-semibold text-[#D93025] dark:text-[#FF453A]' : ''
+                  }`}
+                >
                   <Clock className="h-3 w-3" />
-                  {formatTimer(elapsedSec)} · {examAnsweredCount} answered
+                  {remainingSec !== null
+                    ? `${formatTimer(remainingSec)} left`
+                    : formatTimer(elapsedSec)}{' '}
+                  · {examAnsweredCount} answered
                 </span>
               ) : (
                 question.chapter
@@ -276,7 +340,6 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             </button>
           </div>
         </div>
-        {/* Subtle progress hairline */}
         <div className="h-[2px] w-full bg-[#E5E5EA]/70 dark:bg-[#2C2C2E]">
           <div
             className="h-full bg-[#007AFF] transition-all duration-200 dark:bg-[#0A84FF]"
@@ -296,7 +359,11 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           }`}
         >
           {/* Left Column: Question Stem + Images + Options */}
-          <div className={`min-w-0 ${isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'}`}>
+          <div
+            className={`min-w-0 ${
+              isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'
+            }`}
+          >
             <article className="ios-card p-5 sm:p-6">
               <div className="flex items-center justify-between gap-3 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
                 <span className="truncate font-medium">
@@ -315,11 +382,12 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 )}
               </div>
 
-              <p className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}>
+              <p
+                className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}
+              >
                 {question.question}
               </p>
 
-              {/* Editorial notes from source JSON (e.g. missing image or key note) */}
               {question.notes && question.notes.length > 0 && (
                 <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-[#FF9500]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#8C4A05] dark:bg-[#FF9F0A]/14 dark:text-[#FFD60A]">
                   <Info className="mt-0.5 h-4 w-4 shrink-0" />
@@ -327,7 +395,6 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 </div>
               )}
 
-              {/* Question Images */}
               {question.question_images.length > 0 && (
                 <div className="mt-5">
                   <ImageGallery
@@ -341,11 +408,15 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               )}
             </article>
 
-            {/* Options */}
+            {/* Options with optional Strike-Out elimination */}
             <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
-              {optionEntries.map(([key, text]) => {
+              {optionEntries.map(([key, text], displayIdx) => {
+                const displayLetter = session.shuffleOptions
+                  ? String.fromCharCode(65 + displayIdx)
+                  : key;
                 const isSelected = selectedOption === key;
                 const isCorrectKey = key === question.correct_answer;
+                const isEliminated = eliminatedForQ.includes(key) && !isRevealed;
 
                 let containerStyle =
                   'bg-white/95 hover:bg-white shadow-[var(--card-shadow)] border border-white/80 dark:bg-[#1C1C1E]/92 dark:hover:bg-[#2C2C2E] dark:border-white/9';
@@ -359,16 +430,21 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     containerStyle =
                       'bg-[#34C759]/11 ring-1 ring-inset ring-[#34C759]/65 dark:bg-[#30D158]/15 dark:ring-[#30D158]/65';
                     badgeStyle = 'bg-[#1E8E3E] text-white dark:bg-[#30D158] dark:text-black';
-                    stateIcon = <Check className="h-4 w-4 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />;
+                    stateIcon = (
+                      <Check className="h-4 w-4 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
+                    );
                     stateLabel = isSelected ? 'Your answer · Correct' : 'Correct answer';
                   } else if (isSelected && !isCorrectKey) {
                     containerStyle =
                       'bg-[#FF3B30]/10 ring-1 ring-inset ring-[#FF3B30]/60 dark:bg-[#FF453A]/15 dark:ring-[#FF453A]/60';
                     badgeStyle = 'bg-[#D93025] text-white dark:bg-[#FF453A] dark:text-black';
-                    stateIcon = <X className="h-4 w-4 shrink-0 text-[#D93025] dark:text-[#FF453A]" />;
+                    stateIcon = (
+                      <X className="h-4 w-4 shrink-0 text-[#D93025] dark:text-[#FF453A]" />
+                    );
                     stateLabel = 'Your answer · Incorrect';
                   } else {
-                    containerStyle = 'bg-white/60 border border-black/4 opacity-75 dark:bg-[#1C1C1E]/60 dark:border-white/5';
+                    containerStyle =
+                      'bg-white/60 border border-black/4 opacity-75 dark:bg-[#1C1C1E]/60 dark:border-white/5';
                   }
                 } else if (isSelected) {
                   containerStyle =
@@ -377,41 +453,104 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 }
 
                 return (
-                  <button
+                  <div
                     key={key}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    disabled={isRevealed && !isExam}
-                    onClick={() => handleSelectOption(key)}
-                    className={`flex w-full min-w-0 items-start gap-3.5 rounded-2xl p-4 text-left transition-all duration-150 min-h-[58px] active:scale-[0.99] disabled:active:scale-100 ${containerStyle}`}
+                    className={`flex items-stretch gap-1 rounded-2xl transition-all duration-150 ${containerStyle} ${
+                      isEliminated ? 'opacity-50' : ''
+                    }`}
                   >
-                    <span
-                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${badgeStyle}`}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isRevealed && !isExam}
+                      onClick={() => handleSelectOption(key)}
+                      className="flex min-w-0 flex-1 items-start gap-3.5 p-4 text-left min-h-[58px] active:scale-[0.99] disabled:active:scale-100"
                     >
-                      {key}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <span className={`block text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${optTextClass}`}>
-                        {text}
+                      <span
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${badgeStyle}`}
+                      >
+                        {displayLetter}
                       </span>
-                      {stateLabel && (
+                      <div className="min-w-0 flex-1">
                         <span
-                          className={`mt-1 inline-flex items-center gap-1 text-xs font-semibold ${
-                            isCorrectKey
-                              ? 'text-[#1E8E3E] dark:text-[#30D158]'
-                              : 'text-[#D93025] dark:text-[#FF453A]'
+                          className={`block text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${optTextClass} ${
+                            isEliminated ? 'line-through' : ''
                           }`}
                         >
-                          {stateIcon}
-                          {stateLabel}
+                          {text}
                         </span>
-                      )}
-                    </div>
-                  </button>
+                        {stateLabel && (
+                          <span
+                            className={`mt-1 inline-flex items-center gap-1 text-xs font-semibold ${
+                              isCorrectKey
+                                ? 'text-[#1E8E3E] dark:text-[#30D158]'
+                                : 'text-[#D93025] dark:text-[#FF453A]'
+                            }`}
+                          >
+                            {stateIcon}
+                            {stateLabel}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    {!isRevealed && (
+                      <button
+                        type="button"
+                        onClick={() => toggleEliminate(key)}
+                        aria-label={
+                          isEliminated
+                            ? `Restore option ${displayLetter}`
+                            : `Cross out option ${displayLetter}`
+                        }
+                        title={isEliminated ? 'Restore choice' : 'Eliminate choice'}
+                        className={`mr-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                          isEliminated
+                            ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
+                            : 'text-[#AEAEB2] hover:bg-[#767680]/10 hover:text-[#5C5C60] dark:hover:text-[#F5F5F7]'
+                        }`}
+                      >
+                        <Strikethrough className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
+
+            {/* Confidence Rating (Study Mode after answering) */}
+            {!isExam && selectedOption && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/80 px-4 py-2.5 shadow-sm dark:bg-[#1C1C1E]/90">
+                <span className="text-xs font-medium text-[#5C5C60] dark:text-[#AEAEB2]">
+                  How confident?
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      ['again', 'Again', 'bg-[#FF3B30]/12 text-[#D93025] dark:bg-[#FF453A]/20 dark:text-[#FF453A]'],
+                      ['hard', 'Hard', 'bg-[#FF9500]/14 text-[#B25E09] dark:bg-[#FF9F0A]/20 dark:text-[#FF9F0A]'],
+                      ['good', 'Got it', 'bg-[#34C759]/14 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]'],
+                    ] as const
+                  ).map(([val, label, activeCls]) => {
+                    const isActive = progress?.confidence === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onSetConfidence(question, val)}
+                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all ${
+                          isActive
+                            ? `${activeCls} ring-1 ring-current`
+                            : 'bg-[#767680]/10 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Secondary actions under options */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -537,7 +676,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     </h3>
                     <div className="mt-2.5 space-y-2.5">
                       {uniqueWhyWrong.map((item) => (
-                        <div key={item.option} className="text-sm leading-relaxed text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
+                        <div
+                          key={item.option}
+                          className="text-sm leading-relaxed text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]"
+                        >
                           <span className="font-semibold text-[#D93025] dark:text-[#FF453A]">
                             Option {item.option}:{' '}
                           </span>
@@ -579,7 +721,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           </button>
 
           <span className="hidden text-xs text-[#5C5C60] sm:inline dark:text-[#AEAEB2]">
-            Keys: A–D select · ← → navigate · F flag
+            A–E select · Enter next · F flag · N note · R retry
           </span>
 
           <button
@@ -614,14 +756,14 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             <div className="shrink-0 border-b ios-separator px-5 pt-3 pb-4">
               <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                <h2 className="truncate text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
                   {session.title}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setShowNavigator(false)}
                   aria-label="Close navigator"
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E5E5EA] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#E5E5EA] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -656,20 +798,27 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 const p = progressMap.get(id);
                 const q = questionsById.get(id);
                 const ans = isExam ? session.examAnswers[id] : p?.selectedOption;
-                const corr = isExam ? ans !== undefined && q?.correct_answer === ans : p?.isCorrect;
-                const flag = isExam ? Boolean(session.examFlags[id] ?? p?.flagged) : Boolean(p?.flagged);
+                const corr = isExam
+                  ? ans !== undefined && q?.correct_answer === ans
+                  : p?.isCorrect;
+                const flag = isExam
+                  ? Boolean(session.examFlags[id] ?? p?.flagged)
+                  : Boolean(p?.flagged);
 
                 if (navFilter === 'unanswered' && ans) return null;
-                if (navFilter === 'incorrect' && (!ans || corr || (isExam && !examSubmitted))) return null;
+                if (navFilter === 'incorrect' && (!ans || corr || (isExam && !examSubmitted)))
+                  return null;
                 if (navFilter === 'flagged' && !flag) return null;
 
                 let tileClass = 'bg-white text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]';
                 if (isExam && !examSubmitted && ans) {
                   tileClass = 'bg-[#007AFF] text-white dark:bg-[#0A84FF]';
                 } else if (ans && corr) {
-                  tileClass = 'bg-[#34C759]/20 text-[#1E8E3E] dark:bg-[#30D158]/22 dark:text-[#30D158]';
+                  tileClass =
+                    'bg-[#34C759]/20 text-[#1E8E3E] dark:bg-[#30D158]/22 dark:text-[#30D158]';
                 } else if (ans && !corr) {
-                  tileClass = 'bg-[#FF3B30]/18 text-[#D93025] dark:bg-[#FF453A]/22 dark:text-[#FF453A]';
+                  tileClass =
+                    'bg-[#FF3B30]/18 text-[#D93025] dark:bg-[#FF453A]/22 dark:text-[#FF453A]';
                 }
 
                 const isCurrent = idx === session.currentIndex;

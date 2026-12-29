@@ -1,21 +1,20 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   FileArchive,
   FolderOpen,
   ImagePlus,
+  Layers,
   Upload,
   X,
 } from 'lucide-react';
 import type { DeckMeta, ImportProgress, ImportResult } from '../types';
-import {
-  attachImagesToDeck,
-  importCompiledFiles,
-} from '../lib/importer';
+import { attachImagesToDeck, importCompiledFiles } from '../lib/importer';
 
 interface ImportModalProps {
   isOpen: boolean;
-  mode: 'bundle' | 'attach_images';
+  mode: 'bundle' | 'attach_images' | 'merge';
   targetDeck?: DeckMeta | null;
   onClose: () => void;
   onSuccess: (result: ImportResult) => void;
@@ -31,30 +30,44 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<ImportResult | null>(null);
+  const [destination, setDestination] = useState<'new' | 'merge'>(
+    mode === 'merge' ? 'merge' : 'new'
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
+  // Sync destination when modal mode changes on reopen
+  React.useEffect(() => {
+    if (isOpen) {
+      setDestination(mode === 'merge' && targetDeck ? 'merge' : 'new');
+      setSummary(null);
+      setError(null);
+      setProgress(null);
+    }
+  }, [isOpen, mode, targetDeck?.id]);
+
   if (!isOpen) return null;
 
   const isBusy =
-    progress !== null &&
-    progress.stage !== 'done' &&
-    progress.stage !== 'error';
+    progress !== null && progress.stage !== 'done' && progress.stage !== 'error';
 
   const handleFiles = async (files: FileList | File[]) => {
     if (!files || files.length === 0) return;
     setError(null);
+    setSummary(null);
     try {
       const result =
         mode === 'attach_images' && targetDeck
           ? await attachImagesToDeck(targetDeck.id, files, setProgress)
-          : await importCompiledFiles(files, setProgress);
-      setTimeout(() => {
-        setProgress(null);
-        onSuccess(result);
-        onClose();
-      }, 450);
+          : await importCompiledFiles(files, setProgress, {
+              mergeIntoDeckId:
+                destination === 'merge' && targetDeck ? targetDeck.id : undefined,
+            });
+      setProgress(null);
+      setSummary(result);
+      onSuccess(result);
     } catch (err) {
       setProgress(null);
       setError(err instanceof Error ? err.message : 'Unable to import selected files.');
@@ -64,7 +77,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    if (isBusy) return;
+    if (isBusy || summary) return;
     if (e.dataTransfer.files?.length) {
       handleFiles(e.dataTransfer.files);
     }
@@ -90,16 +103,22 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
 
         <div className="flex items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl font-semibold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
-              {mode === 'attach_images'
-                ? `Attach Images to ${targetDeck?.name ?? 'Deck'}`
-                : 'Load Compiled Bank'}
+              {summary
+                ? 'Import Complete'
+                : mode === 'attach_images'
+                  ? `Attach Images to ${targetDeck?.name ?? 'Deck'}`
+                  : destination === 'merge' && targetDeck
+                    ? `Add MCQs to ${targetDeck.name}`
+                    : 'Load Compiled Bank'}
             </h2>
             <p className="mt-1 text-sm text-[#636366] dark:text-[#AEAEB2]">
-              {mode === 'attach_images'
-                ? 'Select a ZIP archive, images folder, or multiple image files to match missing figures.'
-                : 'Drop a compiled ZIP (JSON + images), standalone JSON, or select an entire folder to save offline.'}
+              {summary
+                ? 'Verify every question and figure detected from your bundle.'
+                : mode === 'attach_images'
+                  ? 'Select a ZIP archive, images folder, or multiple image files to match missing figures.'
+                  : 'Imports all JSON files inside your ZIP (including multi-chapter bundles, JSONL, and nested chapters).'}
             </p>
           </div>
           <button
@@ -118,11 +137,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           ref={fileInputRef}
           type="file"
           multiple
-          accept={
-            mode === 'attach_images'
-              ? '.zip,image/*'
-              : '.zip,.json,image/*'
-          }
+          accept={mode === 'attach_images' ? '.zip,image/*' : '.zip,.json,.jsonl,.ndjson,image/*'}
           className="hidden"
           onChange={(e) => {
             if (e.target.files) handleFiles(e.target.files);
@@ -141,7 +156,106 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           }}
         />
 
-        {progress ? (
+        {summary ? (
+          <div className="mt-5 space-y-4">
+            <div className="ios-card p-4 sm:p-5">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-6 w-6 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
+                <div className="min-w-0">
+                  <p className="truncate text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    {summary.deck.name}
+                  </p>
+                  <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    {summary.mergedIntoExisting ? 'Merged into existing bank' : 'Saved offline on device'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-3 border-t ios-separator pt-4 text-center">
+                <div>
+                  <p className="text-xl font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                    {summary.deck.questionCount.toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Total in bank</p>
+                </div>
+                <div>
+                  <p className="text-xl font-bold text-[#007AFF] tabular-nums dark:text-[#409CFF]">
+                    {summary.diagnostics.loadedCount.toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Loaded now</p>
+                </div>
+                <div>
+                  <p className="text-xl font-bold text-[#1E8E3E] tabular-nums dark:text-[#30D158]">
+                    {summary.matchedImages.toLocaleString()}
+                  </p>
+                  <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">
+                    {summary.deck.referencedImageCount > 0
+                      ? `of ${summary.deck.referencedImageCount} imgs`
+                      : 'Imgs matched'}
+                  </p>
+                </div>
+              </div>
+
+              {mode !== 'attach_images' && (
+                <div className="mt-4 space-y-1.5 border-t ios-separator pt-3 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
+                  <p className="tabular-nums">
+                    Found {summary.diagnostics.totalFound.toLocaleString()} MCQs across{' '}
+                    {summary.diagnostics.jsonFilesRead}{' '}
+                    {summary.diagnostics.jsonFilesRead === 1 ? 'JSON file' : 'JSON files'} ·{' '}
+                    {summary.deck.chapterCount} chapters
+                  </p>
+                  {summary.diagnostics.duplicatesMerged > 0 && (
+                    <p className="tabular-nums">
+                      {summary.diagnostics.duplicatesMerged} exact duplicate
+                      {summary.diagnostics.duplicatesMerged === 1 ? '' : 's'} merged automatically
+                    </p>
+                  )}
+                  {summary.missingImages > 0 && (
+                    <p className="text-[#B25E09] dark:text-[#FF9F0A] tabular-nums">
+                      {summary.missingImages.toLocaleString()} referenced figure
+                      {summary.missingImages === 1 ? ' is' : 's are'} missing — attach images anytime
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {summary.diagnostics.files.length > 1 && (
+                <div className="mt-3 max-h-32 overflow-y-auto border-t ios-separator pt-2.5 text-xs">
+                  {summary.diagnostics.files.map((f) => (
+                    <div
+                      key={f.name}
+                      className="flex items-center justify-between gap-2 py-1 text-[#5C5C60] dark:text-[#AEAEB2]"
+                    >
+                      <span className="truncate">{f.name}</span>
+                      <span className="shrink-0 font-semibold tabular-nums text-[#1C1C1E] dark:text-[#F5F5F7]">
+                        {f.count.toLocaleString()} Qs
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {summary.diagnostics.skippedReasons.length > 0 && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl bg-[#FF9500]/10 px-3 py-2 text-xs text-[#8C4A05] dark:bg-[#FF9F0A]/15 dark:text-[#FFD60A]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="space-y-0.5">
+                    {summary.diagnostics.skippedReasons.map((r, i) => (
+                      <p key={i}>{r}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[48px] w-full rounded-xl bg-[#007AFF] text-sm font-semibold text-white hover:bg-[#0066D6] dark:bg-[#0A84FF]"
+            >
+              Done
+            </button>
+          </div>
+        ) : progress ? (
           <div className="ios-card mt-5 p-5">
             <div className="flex items-center gap-3">
               {progress.stage === 'done' ? (
@@ -173,6 +287,34 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           </div>
         ) : (
           <>
+            {mode !== 'attach_images' && targetDeck && (
+              <div className="mt-4 grid grid-cols-2 rounded-[11px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
+                <button
+                  type="button"
+                  onClick={() => setDestination('new')}
+                  className={`min-h-[38px] rounded-[8px] px-3 text-xs font-semibold transition-all ${
+                    destination === 'new'
+                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                      : 'text-[#636366] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  Create New Bank
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDestination('merge')}
+                  className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] px-3 text-xs font-semibold transition-all truncate ${
+                    destination === 'merge'
+                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                      : 'text-[#636366] dark:text-[#AEAEB2]'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Merge Into Active</span>
+                </button>
+              </div>
+            )}
+
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -180,7 +322,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               }}
               onDragLeave={() => setDragging(false)}
               onDrop={onDrop}
-              className={`mt-5 flex flex-col items-center rounded-2xl border-2 border-dashed px-5 py-8 text-center transition-colors ${
+              className={`mt-4 flex flex-col items-center rounded-2xl border-2 border-dashed px-5 py-8 text-center transition-colors ${
                 dragging
                   ? 'border-[#007AFF] bg-[#007AFF]/8 dark:border-[#0A84FF] dark:bg-[#0A84FF]/12'
                   : 'border-[#C7C7CC] bg-white dark:border-[#48484A] dark:bg-[#2C2C2E]/60'
@@ -196,10 +338,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <p className="mt-3 text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
                 {mode === 'attach_images'
                   ? 'Drop images ZIP or image files'
-                  : 'Drop ZIP bundle or JSON here'}
+                  : 'Drop ZIP bundle or JSON files here'}
               </p>
               <p className="mt-1 max-w-xs text-xs text-[#636366] dark:text-[#AEAEB2]">
-                Everything is unpacked in your browser and saved offline on this device.
+                Multiple JSON files inside a ZIP are automatically combined and deduplicated.
               </p>
 
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">

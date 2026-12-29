@@ -1,7 +1,13 @@
-import type { DeckMeta, Question, QuestionProgress, StoredQuestion } from '../types';
+import type {
+  DeckMeta,
+  ExamRecord,
+  Question,
+  QuestionProgress,
+  StoredQuestion,
+} from '../types';
 
 const DB_NAME = 'meddeck-offline-v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 interface ImageRecord {
   key: string; // `${deckId}::${normalizedPath}`
@@ -39,8 +45,19 @@ function openDB(): Promise<IDBDatabase> {
         const store = db.createObjectStore('progress', { keyPath: 'key' });
         store.createIndex('byDeck', 'deckId', { unique: false });
       }
+      if (!db.objectStoreNames.contains('examHistory')) {
+        const store = db.createObjectStore('examHistory', { keyPath: 'id' });
+        store.createIndex('byDeck', 'deckId', { unique: false });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
   });
   return dbPromise;
 }
@@ -55,18 +72,24 @@ function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
 function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
+    tx.onerror = () => reject(tx.error ?? new Error('Database write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('Database transaction aborted'));
   });
 }
 
 export function normalizeImageKey(rawPath: string): string {
-  const cleaned = rawPath
-    .trim()
+  let decoded = rawPath.trim();
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    // keep raw string if percent-encoding is malformed
+  }
+  return decoded
     .replace(/\\/g, '/')
+    .replace(/^[a-zA-Z]:\//, '')
     .replace(/^\.?\//, '')
+    .replace(/\/+/g, '/')
     .toLowerCase();
-  return cleaned;
 }
 
 export function getBasename(rawPath: string): string {
@@ -95,10 +118,26 @@ export async function saveDeckMeta(deck: DeckMeta): Promise<void> {
   await txDone(tx);
 }
 
+export async function updateDeckDetails(
+  deckId: string,
+  patch: Partial<Pick<DeckMeta, 'name' | 'subject'>>
+): Promise<DeckMeta | undefined> {
+  const deck = await getDeck(deckId);
+  if (!deck) return undefined;
+  const updated: DeckMeta = {
+    ...deck,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  await saveDeckMeta(updated);
+  return updated;
+}
+
 export async function saveQuestionsBatch(
   deckId: string,
   questions: Question[],
-  onProgress?: (saved: number, total: number) => void
+  onProgress?: (saved: number, total: number) => void,
+  startOrder = 0
 ): Promise<void> {
   const db = await openDB();
   const chunkSize = 250;
@@ -111,7 +150,7 @@ export async function saveQuestionsBatch(
         ...q,
         key: `${deckId}::${q.id}`,
         deckId,
-        order: i + offset,
+        order: startOrder + i + offset,
       };
       store.put(record);
     });
@@ -152,7 +191,6 @@ export async function saveImagesBatch(
         mimeType: img.mimeType || img.blob.type || 'image/jpeg',
       };
       store.put(rec);
-      // Also store a basename pointer if path includes subfolders so relative lookups succeed directly
       if (basename && basename !== normPath) {
         store.put({
           key: `${deckId}::__base__/${basename}`,
@@ -248,6 +286,33 @@ export async function saveProgressBatch(items: QuestionProgress[]): Promise<void
   }
 }
 
+export async function saveExamRecord(record: ExamRecord): Promise<void> {
+  const db = await openDB();
+  const tx = db.transaction('examHistory', 'readwrite');
+  tx.objectStore('examHistory').put(record);
+  await txDone(tx);
+}
+
+export async function getDeckExamHistory(deckId: string): Promise<ExamRecord[]> {
+  const db = await openDB();
+  if (!db.objectStoreNames.contains('examHistory')) return [];
+  const tx = db.transaction('examHistory', 'readonly');
+  const idx = tx.objectStore('examHistory').index('byDeck');
+  const items = await reqToPromise<ExamRecord[]>(idx.getAll(deckId));
+  return items.sort((a, b) => b.completedAt - a.completedAt);
+}
+
+export async function clearDeckExamHistory(deckId: string): Promise<void> {
+  const db = await openDB();
+  if (!db.objectStoreNames.contains('examHistory')) return;
+  const tx = db.transaction('examHistory', 'readwrite');
+  const idx = tx.objectStore('examHistory').index('byDeck');
+  const keys = await reqToPromise<IDBValidKey[]>(idx.getAllKeys(deckId));
+  const store = tx.objectStore('examHistory');
+  for (const k of keys) store.delete(k);
+  await txDone(tx);
+}
+
 export async function clearDeckProgress(deckId: string): Promise<void> {
   const db = await openDB();
   const tx = db.transaction('progress', 'readwrite');
@@ -260,8 +325,9 @@ export async function clearDeckProgress(deckId: string): Promise<void> {
 
 export async function deleteDeck(deckId: string): Promise<void> {
   const db = await openDB();
-  const storeNames = ['questions', 'images', 'progress'] as const;
+  const storeNames = ['questions', 'images', 'progress', 'examHistory'] as const;
   for (const sName of storeNames) {
+    if (!db.objectStoreNames.contains(sName)) continue;
     const tx = db.transaction(sName, 'readwrite');
     const idx = tx.objectStore(sName).index('byDeck');
     const keys = await reqToPromise<IDBValidKey[]>(idx.getAllKeys(deckId));

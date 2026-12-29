@@ -19,10 +19,15 @@ interface ChaptersViewProps {
     filter: SessionFilter;
     chapters: string[];
     shuffle: boolean;
+    shuffleOptions: boolean;
     limit: number | null;
+    timeLimitMinutes: number | null;
   }) => void;
   onOpenImport: () => void;
 }
+
+type ChapterSort = 'order' | 'name' | 'remaining' | 'weakest' | 'size';
+type ChapterFilter = 'all' | 'in_progress' | 'unstarted' | 'completed' | 'weak';
 
 export const ChaptersView: React.FC<ChaptersViewProps> = ({
   deck,
@@ -33,18 +38,36 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   onOpenImport,
 }) => {
   const [query, setQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<'all' | 'in_progress' | 'unstarted'>('all');
+  const [filterTab, setFilterTab] = useState<ChapterFilter>('all');
+  const [sortBy, setSortBy] = useState<ChapterSort>('order');
   const [showBuilder, setShowBuilder] = useState(false);
 
   const chapterStats = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; total: number; answered: number; correct: number; flagged: number; images: number }
+      {
+        name: string;
+        order: number;
+        total: number;
+        answered: number;
+        correct: number;
+        flagged: number;
+        images: number;
+      }
     >();
+    let orderIdx = 0;
     for (const q of questions) {
       let row = map.get(q.chapter);
       if (!row) {
-        row = { name: q.chapter, total: 0, answered: 0, correct: 0, flagged: 0, images: 0 };
+        row = {
+          name: q.chapter,
+          order: orderIdx++,
+          total: 0,
+          answered: 0,
+          correct: 0,
+          flagged: 0,
+          images: 0,
+        };
         map.set(q.chapter, row);
       }
       row.total++;
@@ -56,18 +79,35 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         if (p.isCorrect) row.correct++;
       }
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).map((r) => ({
+      ...r,
+      accuracy: r.answered > 0 ? Math.round((r.correct / r.answered) * 100) : null,
+      remaining: r.total - r.answered,
+    }));
   }, [questions, progressMap]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return chapterStats.filter((c) => {
+    const list = chapterStats.filter((c) => {
       if (q && !c.name.toLowerCase().includes(q)) return false;
       if (filterTab === 'in_progress' && (c.answered === 0 || c.answered === c.total)) return false;
       if (filterTab === 'unstarted' && c.answered > 0) return false;
+      if (filterTab === 'completed' && c.answered < c.total) return false;
+      if (filterTab === 'weak' && (c.accuracy === null || c.accuracy >= 60)) return false;
       return true;
     });
-  }, [chapterStats, query, filterTab]);
+    return list.sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name, undefined, { numeric: true });
+      if (sortBy === 'size') return b.total - a.total;
+      if (sortBy === 'remaining') return b.remaining - a.remaining;
+      if (sortBy === 'weakest') {
+        const accA = a.accuracy ?? 999;
+        const accB = b.accuracy ?? 999;
+        return accA - accB || b.answered - a.answered;
+      }
+      return a.order - b.order;
+    });
+  }, [chapterStats, query, filterTab, sortBy]);
 
   if (!deck) {
     return (
@@ -110,7 +150,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         </button>
       </div>
 
-      {/* Search + Segmented Control */}
+      {/* Search + Sort */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8E8E93]" />
@@ -123,28 +163,44 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-3 rounded-[11px] bg-[#767680]/12 p-[3px] sm:w-auto sm:min-w-[280px] dark:bg-[#2C2C2E]">
-          {(
-            [
-              ['all', 'All'],
-              ['in_progress', 'Active'],
-              ['unstarted', 'New'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilterTab(key)}
-              className={`min-h-[38px] rounded-[8px] px-3 text-xs font-semibold transition-all whitespace-nowrap ${
-                filterTab === key
-                  ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
-                  : 'text-[#636366] hover:text-[#1C1C1E] dark:text-[#AEAEB2] dark:hover:text-white'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <select
+          aria-label="Sort chapters"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as ChapterSort)}
+          className="min-h-[44px] rounded-xl bg-[#767680]/12 px-3.5 text-xs font-semibold text-[#1C1C1E] focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+        >
+          <option value="order">Sort: Original order</option>
+          <option value="weakest">Sort: Weakest accuracy</option>
+          <option value="remaining">Sort: Most remaining</option>
+          <option value="size">Sort: Most questions</option>
+          <option value="name">Sort: Name (A–Z)</option>
+        </select>
+      </div>
+
+      {/* Segmented Filter */}
+      <div className="flex gap-1 overflow-x-auto no-scrollbar rounded-[12px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
+        {(
+          [
+            ['all', 'All'],
+            ['in_progress', 'Active'],
+            ['unstarted', 'New'],
+            ['completed', 'Done'],
+            ['weak', 'Weak (<60%)'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setFilterTab(key)}
+            className={`min-h-[38px] flex-1 rounded-[9px] px-3 text-xs font-semibold transition-all whitespace-nowrap ${
+              filterTab === key
+                ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
+                : 'text-[#636366] hover:text-[#1C1C1E] dark:text-[#AEAEB2] dark:hover:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {/* Inset Grouped Chapter List */}
@@ -156,7 +212,6 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
         ) : (
           filtered.map((ch, idx) => {
             const pct = ch.total > 0 ? Math.round((ch.answered / ch.total) * 100) : 0;
-            const acc = ch.answered > 0 ? Math.round((ch.correct / ch.answered) * 100) : null;
             return (
               <button
                 key={ch.name}
@@ -178,12 +233,22 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   <div className="mt-1.5 flex items-center gap-3">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E5E5EA] dark:bg-[#2C2C2E]">
                       <div
-                        className="h-full rounded-full bg-[#007AFF] transition-all duration-200 dark:bg-[#0A84FF]"
+                        className={`h-full rounded-full transition-all duration-200 ${
+                          ch.accuracy !== null && ch.accuracy < 60
+                            ? 'bg-[#D93025] dark:bg-[#FF453A]'
+                            : ch.answered === ch.total && ch.total > 0
+                              ? 'bg-[#1E8E3E] dark:bg-[#30D158]'
+                              : 'bg-[#007AFF] dark:bg-[#0A84FF]'
+                        }`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
                     <span className="shrink-0 text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
-                      {acc !== null ? `${acc}% acc` : `${ch.images > 0 ? `${ch.images} img` : 'Not started'}`}
+                      {ch.accuracy !== null
+                        ? `${ch.accuracy}% acc`
+                        : ch.images > 0
+                          ? `${ch.images} img`
+                          : 'Not started'}
                     </span>
                   </div>
                 </div>
@@ -196,6 +261,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 
       {showBuilder && (
         <CustomSessionSheet
+          questions={questions}
+          progressMap={progressMap}
           chapters={chapterStats.map((c) => ({ name: c.name, total: c.total }))}
           onClose={() => setShowBuilder(false)}
           onStart={(opts) => {
@@ -209,6 +276,8 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
 };
 
 interface CustomSessionSheetProps {
+  questions: StoredQuestion[];
+  progressMap: Map<string, QuestionProgress>;
   chapters: Array<{ name: string; total: number }>;
   onClose: () => void;
   onStart: (opts: {
@@ -217,16 +286,54 @@ interface CustomSessionSheetProps {
     filter: SessionFilter;
     chapters: string[];
     shuffle: boolean;
+    shuffleOptions: boolean;
     limit: number | null;
+    timeLimitMinutes: number | null;
   }) => void;
 }
 
-const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClose, onStart }) => {
+const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({
+  questions,
+  progressMap,
+  chapters,
+  onClose,
+  onStart,
+}) => {
   const [mode, setMode] = useState<SessionMode>('study');
   const [filter, setFilter] = useState<SessionFilter>('all');
   const [shuffle, setShuffle] = useState(true);
+  const [shuffleOptions, setShuffleOptions] = useState(false);
   const [limit, setLimit] = useState<number | null>(25);
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+
+  const matchingCount = useMemo(() => {
+    const chSet = selected.length > 0 ? new Set(selected) : null;
+    let count = 0;
+    for (const q of questions) {
+      if (chSet && !chSet.has(q.chapter)) continue;
+      const p = progressMap.get(q.id);
+      if (filter === 'unanswered' && p?.selectedOption) continue;
+      if (filter === 'incorrect' && !(p?.selectedOption && p.isCorrect === false)) continue;
+      if (filter === 'flagged' && !p?.flagged) continue;
+      if (
+        filter === 'with_images' &&
+        q.question_images.length === 0 &&
+        q.explanation_images.length === 0
+      )
+        continue;
+      if (filter === 'noted' && !p?.note?.trim()) continue;
+      if (
+        filter === 'needs_review' &&
+        !(p?.confidence === 'again' || p?.confidence === 'hard' || (p?.selectedOption && p.isCorrect === false))
+      )
+        continue;
+      count++;
+    }
+    return count;
+  }, [questions, progressMap, selected, filter]);
+
+  const effectiveCount = limit === null ? matchingCount : Math.min(limit, matchingCount);
 
   const toggleChapter = (name: string) => {
     setSelected((prev) =>
@@ -301,6 +408,7 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
                   ['all', 'All'],
                   ['unanswered', 'Unanswered'],
                   ['incorrect', 'Incorrect'],
+                  ['needs_review', 'Hard / Missed'],
                   ['flagged', 'Flagged'],
                   ['with_images', 'With images'],
                   ['noted', 'With notes'],
@@ -322,14 +430,14 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
             </div>
           </div>
 
-          {/* Length & Shuffle */}
+          {/* Length, Timer & Shuffles */}
           <div className="ios-card overflow-hidden">
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b ios-separator">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b ios-separator">
               <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                Question limit
+                Limit
               </span>
               <div className="flex items-center gap-1.5">
-                {([10, 25, 50, null] as const).map((n) => (
+                {([10, 25, 50, 100, null] as const).map((n) => (
                   <button
                     key={n ?? 'all'}
                     type="button"
@@ -345,26 +453,42 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
                 ))}
               </div>
             </div>
-            <label className="flex cursor-pointer items-center justify-between px-4 py-3 min-h-[50px]">
-              <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
-                Shuffle question order
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={shuffle}
-                onClick={() => setShuffle((s) => !s)}
-                className={`relative h-7 w-12 rounded-full transition-colors ${
-                  shuffle ? 'bg-[#34C759]' : 'bg-[#E5E5EA] dark:bg-[#3A3A3C]'
-                }`}
-              >
-                <span
-                  className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                    shuffle ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </label>
+
+            {mode === 'exam' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b ios-separator">
+                <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Countdown
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {([null, 15, 30, 60] as const).map((m) => (
+                    <button
+                      key={m ?? 'none'}
+                      type="button"
+                      onClick={() => setTimeLimitMinutes(m)}
+                      className={`min-h-[34px] rounded-lg px-2.5 text-xs font-semibold tabular-nums ${
+                        timeLimitMinutes === m
+                          ? 'bg-[#007AFF] text-white dark:bg-[#0A84FF]'
+                          : 'bg-[#F2F2F7] text-[#1C1C1E] dark:bg-[#3A3A3C] dark:text-[#F5F5F7]'
+                      }`}
+                    >
+                      {m === null ? 'Open' : `${m}m`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <ToggleRow
+              label="Shuffle question order"
+              checked={shuffle}
+              onToggle={() => setShuffle((s) => !s)}
+              divider
+            />
+            <ToggleRow
+              label="Shuffle answer choices (A–E)"
+              checked={shuffleOptions}
+              onToggle={() => setShuffleOptions((s) => !s)}
+            />
           </div>
 
           {/* Chapter filter */}
@@ -396,9 +520,7 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
                     <span className="truncate text-[#1C1C1E] dark:text-[#F5F5F7]">{ch.name}</span>
                     <span
                       className={`shrink-0 text-xs font-semibold tabular-nums ${
-                        isOn
-                          ? 'text-[#007AFF] dark:text-[#409CFF]'
-                          : 'text-[#8E8E93]'
+                        isOn ? 'text-[#007AFF] dark:text-[#409CFF]' : 'text-[#8E8E93]'
                       }`}
                     >
                       {isOn ? 'Selected' : ch.total}
@@ -413,6 +535,7 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
         <div className="shrink-0 border-t ios-separator p-4 pb-safe">
           <button
             type="button"
+            disabled={effectiveCount === 0}
             onClick={() =>
               onStart({
                 title:
@@ -425,15 +548,49 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({ chapters, onClo
                 filter,
                 chapters: selected,
                 shuffle,
+                shuffleOptions,
                 limit,
+                timeLimitMinutes: mode === 'exam' ? timeLimitMinutes : null,
               })
             }
-            className="w-full min-h-[50px] rounded-2xl bg-[#007AFF] text-sm font-semibold text-white transition-colors hover:bg-[#0066D6] active:scale-[0.99] dark:bg-[#0A84FF]"
+            className="w-full min-h-[50px] rounded-2xl bg-[#007AFF] text-sm font-semibold text-white transition-colors hover:bg-[#0066D6] active:scale-[0.99] disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
           >
-            Start {mode === 'exam' ? 'Exam' : 'Session'}
+            {effectiveCount === 0
+              ? 'No matching questions'
+              : `Start ${mode === 'exam' ? 'Exam' : 'Session'} (${effectiveCount} Qs)`}
           </button>
         </div>
       </div>
     </div>
   );
 };
+
+const ToggleRow: React.FC<{
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+  divider?: boolean;
+}> = ({ label, checked, onToggle, divider }) => (
+  <div
+    className={`flex items-center justify-between px-4 py-3 min-h-[50px] ${
+      divider ? 'border-b ios-separator' : ''
+    }`}
+  >
+    <span className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">{label}</span>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onToggle}
+      className={`relative h-7 w-12 rounded-full transition-colors ${
+        checked ? 'bg-[#34C759]' : 'bg-[#E5E5EA] dark:bg-[#3A3A3C]'
+      }`}
+    >
+      <span
+        className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+          checked ? 'translate-x-6' : 'translate-x-1'
+        }`}
+      />
+    </button>
+  </div>
+);

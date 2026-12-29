@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, PlusSquare, Share, WifiOff, X } from 'lucide-react';
+import { Download, PlusSquare, RefreshCw, Share, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWA';
 
 interface PWAInstallButtonProps {
@@ -7,7 +7,10 @@ interface PWAInstallButtonProps {
   className?: string;
 }
 
-export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false, className = '' }) => {
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  compact = false,
+  className = '',
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -115,6 +118,47 @@ export const OfflineBanner: React.FC = () => {
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0 text-[#FF9F0A]" />
       <span>Offline mode · Saved question banks and images remain available</span>
+    </div>
+  );
+};
+
+export const UpdateBanner: React.FC<{
+  visible: boolean;
+  onUpdate: () => void;
+  onDismiss: () => void;
+}> = ({ visible, onUpdate, onDismiss }) => {
+  if (!visible) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[60] mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-[#1C1C1E] px-4 py-3 text-white shadow-2xl animate-pop-in md:bottom-6 dark:bg-[#2C2C2E] dark:ring-1 dark:ring-white/15"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-semibold">New update ready</p>
+        <p className="truncate text-[11px] text-white/75">
+          Your saved MCQs and progress stay untouched.
+        </p>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onUpdate}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#007AFF] px-3 text-xs font-semibold text-white hover:bg-[#0062CC] whitespace-nowrap dark:bg-[#0A84FF]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Update
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss update notice"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 };
