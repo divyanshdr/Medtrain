@@ -40,6 +40,7 @@ import {
 import { importCompiledFiles } from './lib/importer';
 import {
   useAppUpdate,
+  useBookmarkFolders,
   useDailyGoal,
   useFontSize,
   useSoundPref,
@@ -69,11 +70,17 @@ export default function App() {
   const { fontSize, setFontSize } = useFontSize();
   const { dailyGoal, setDailyGoal } = useDailyGoal();
   const { soundEnabled, setSoundEnabled } = useSoundPref();
+  const {
+    folders: bookmarkFolders,
+    addFolder: addBookmarkFolder,
+    removeFolder: removeBookmarkFolder,
+  } = useBookmarkFolders();
 
   const [booting, setBooting] = useState(true);
   const [decks, setDecks] = useState<DeckMeta[]>([]);
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<StoredQuestion[]>([]);
+  const [allBankQuestions, setAllBankQuestions] = useState<StoredQuestion[]>([]);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [examHistory, setExamHistory] = useState<ExamRecord[]>([]);
   const [tab, setTab] = useState<TabKey>('library');
@@ -177,6 +184,32 @@ export default function App() {
       });
   }, [refreshDecks]);
 
+  // Keep a lightweight cached index of questions across all loaded banks for instant search
+  const deckSignature = useMemo(
+    () => decks.map((d) => `${d.id}:${d.questionCount}:${d.chapterCount}`).join('|'),
+    [decks]
+  );
+
+  useEffect(() => {
+    if (decks.length === 0) {
+      setAllBankQuestions([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all(decks.map((d) => getDeckQuestions(d.id)))
+      .then((lists) => {
+        if (!cancelled) {
+          setAllBankQuestions(lists.flat());
+        }
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deckSignature]);
+
   const handleSelectDeck = async (deckId: string) => {
     setActiveDeckId(deckId);
     setSession(null);
@@ -273,17 +306,15 @@ export default function App() {
     }
 
     if (kind === 'continue') {
-      if (activeDeck.lastChapter) {
-        const chapterIds = questions
-          .filter((q) => q.chapter === activeDeck.lastChapter)
-          .map((q) => q.id);
-        const startIdx = Math.max(0, chapterIds.indexOf(activeDeck.lastQuestionId ?? ''));
-        openSession(activeDeck.lastChapter, chapterIds, 'study', startIdx);
-      } else {
-        const firstCh = questions[0].chapter;
-        const ids = questions.filter((q) => q.chapter === firstCh).map((q) => q.id);
-        openSession(firstCh, ids, 'study', 0);
-      }
+      const targetChapter = activeDeck.lastChapter ?? questions[0].chapter;
+      const chapterIds = questions
+        .filter((q) => q.chapter === targetChapter)
+        .map((q) => q.id);
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(chapterIds, progressMap);
+      openSession(`${targetChapter} · Equation`, ordered, 'equation', 0, {
+        shuffleOptions: false,
+      });
       return;
     }
 
@@ -294,7 +325,13 @@ export default function App() {
           return p?.selectedOption && p.isCorrect === false;
         })
         .map((q) => q.id);
-      openSession('Incorrect Questions', ids, 'study');
+      if (ids.length === 0) {
+        openSession('Incorrect Questions', ids, 'study');
+        return;
+      }
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(ids, progressMap);
+      openSession('Incorrect · Equation', ordered, 'equation', 0, { shuffleOptions: false });
       return;
     }
 
@@ -310,7 +347,13 @@ export default function App() {
       const ids = questions
         .filter((q) => q.question_images.length > 0 || q.explanation_images.length > 0)
         .map((q) => q.id);
-      openSession('Image-Based Questions', ids, 'study');
+      if (ids.length === 0) {
+        openSession('Image-Based Questions', ids, 'study');
+        return;
+      }
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(ids, progressMap);
+      openSession('Image Cases · Equation', ordered, 'equation', 0, { shuffleOptions: false });
       return;
     }
 
@@ -333,10 +376,16 @@ export default function App() {
     // Single bank chosen -> use standard single-bank equation session
     if (validIds.length === 1 && !preselectedIds) {
       const onlyId = validIds[0];
+      const meta = decks.find((d) => d.id === onlyId);
       let targetQs = questions;
       let targetProg = progressMap;
       if (onlyId !== activeDeckId) {
         setActiveDeckId(onlyId);
+        try {
+          localStorage.setItem(ACTIVE_DECK_KEY, onlyId);
+        } catch {
+          // ignore
+        }
         const [qs, prog, history] = await Promise.all([
           getDeckQuestions(onlyId),
           getDeckProgress(onlyId),
@@ -362,8 +411,9 @@ export default function App() {
         filteredQs.map((q) => q.id),
         targetProg
       );
+      const bankTitle = meta?.name ?? 'Equation Mode';
       openSession(
-        onlyImages ? 'Equation · Images Only' : 'Equation Mode',
+        onlyImages ? `${bankTitle} · Images` : `${bankTitle} · Equation`,
         ordered,
         'equation',
         0,
@@ -470,19 +520,23 @@ export default function App() {
       showToast('No image-based questions found in this bank.');
       return;
     }
-    const firstOpen = ids.findIndex((id) => !targetProg.get(id)?.selectedOption);
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(ids, targetProg);
     openSession(
-      meta ? `${meta.name} · Images` : 'Image-Based Questions',
-      ids,
-      'study',
-      firstOpen >= 0 ? firstOpen : 0
+      meta ? `${meta.name} · Images` : 'Image-Based Questions · Equation',
+      ordered,
+      'equation',
+      0,
+      { shuffleOptions: false }
     );
   };
 
   const handleStartChapter = (chapter: string) => {
     const ids = questions.filter((q) => q.chapter === chapter).map((q) => q.id);
-    const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
-    openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+    if (ids.length === 0) return;
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(ids, progressMap);
+    openSession(`${chapter} · Equation`, ordered, 'equation', 0, { shuffleOptions: false });
   };
 
   const handleStartChapterImages = (chapter: string) => {
@@ -497,8 +551,9 @@ export default function App() {
       showToast('No image-based questions in this chapter.');
       return;
     }
-    const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
-    openSession(`${chapter} · Images`, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(ids, progressMap);
+    openSession(`${chapter} · Images`, ordered, 'equation', 0, { shuffleOptions: false });
   };
 
   const handleOpenDeckChapter = async (deckId: string, chapter: string) => {
@@ -521,8 +576,40 @@ export default function App() {
     setProgressMap(prog);
     setExamHistory(history);
     const ids = qs.filter((q) => q.chapter === chapter).map((q) => q.id);
-    const firstOpen = ids.findIndex((id) => !prog.get(id)?.selectedOption);
-    openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+    if (ids.length === 0) return;
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(ids, prog);
+    openSession(`${chapter} · Equation`, ordered, 'equation', 0, { shuffleOptions: false });
+  };
+
+  const handleOpenBankQuestion = async (deckId: string, questionId: string) => {
+    if (deckId === activeDeckId) {
+      const target = questions.find((q) => q.id === questionId);
+      if (!target) return;
+      const ids = questions.filter((q) => q.chapter === target.chapter).map((q) => q.id);
+      const startIdx = Math.max(0, ids.indexOf(questionId));
+      openSession(target.chapter, ids, 'study', startIdx);
+      return;
+    }
+    setActiveDeckId(deckId);
+    try {
+      localStorage.setItem(ACTIVE_DECK_KEY, deckId);
+    } catch {
+      // ignore
+    }
+    const [qs, prog, history] = await Promise.all([
+      getDeckQuestions(deckId),
+      getDeckProgress(deckId),
+      getDeckExamHistory(deckId),
+    ]);
+    setQuestions(qs);
+    setProgressMap(prog);
+    setExamHistory(history);
+    const target = qs.find((q) => q.id === questionId);
+    if (!target) return;
+    const ids = qs.filter((q) => q.chapter === target.chapter).map((q) => q.id);
+    const startIdx = Math.max(0, ids.indexOf(questionId));
+    openSession(target.chapter, ids, 'study', startIdx);
   };
 
   const handleSetChapterSubject = async (chapter: string, subject: string) => {
@@ -542,8 +629,12 @@ export default function App() {
     const ids = questions
       .filter((q) => q.chapter === chapter && (q.subsection ?? '') === subsection)
       .map((q) => q.id);
-    const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
-    openSession(`${chapter} › ${subsection}`, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+    if (ids.length === 0) return;
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(ids, progressMap);
+    openSession(`${chapter} › ${subsection} · Equation`, ordered, 'equation', 0, {
+      shuffleOptions: false,
+    });
   };
 
   const handleAssignSubsection = async (
@@ -561,6 +652,13 @@ export default function App() {
         prev.map((q) => (idSet.has(q.id) ? { ...q, subsection: trimmed || undefined } : q))
       );
     }
+    setAllBankQuestions((prev) =>
+      prev.map((q) =>
+        q.deckId === targetDeckId && idSet.has(q.id)
+          ? { ...q, subsection: trimmed || undefined }
+          : q
+      )
+    );
     if (session?.isMultiDeck) {
       setMultiDeckQuestionsByKey((prev) => {
         const copy = new Map(prev);
@@ -675,6 +773,7 @@ export default function App() {
       rightCount: prev?.rightCount ?? 0,
       confidence: prev?.confidence,
       flagged: prev?.flagged ?? false,
+      bookmarkFolder: prev?.bookmarkFolder,
       note: prev?.note ?? '',
       answeredAt: prev?.answeredAt,
       ...patch,
@@ -792,6 +891,39 @@ export default function App() {
         s ? { ...s, examFlags: { ...s.examFlags, [question.id]: nextVal } } : null
       );
     }
+  };
+
+  const handleSetBookmarkFolder = async (question: StoredQuestion, folder: string) => {
+    const clean = folder.trim();
+    if (clean) addBookmarkFolder(clean);
+    await upsertProgress(
+      question.id,
+      { flagged: true, bookmarkFolder: clean || undefined },
+      question.deckId
+    );
+  };
+
+  const handleDeleteBookmarkFolder = async (folderName: string) => {
+    removeBookmarkFolder(folderName);
+    const lower = folderName.trim().toLowerCase();
+    const toClear = Array.from(progressMap.values()).filter(
+      (p) => (p.bookmarkFolder ?? '').trim().toLowerCase() === lower
+    );
+    if (toClear.length > 0) {
+      setProgressMap((prev) => {
+        const copy = new Map(prev);
+        for (const item of toClear) {
+          copy.set(item.questionId, { ...item, bookmarkFolder: undefined, updatedAt: Date.now() });
+        }
+        return copy;
+      });
+      await Promise.all(
+        toClear.map((item) =>
+          saveProgressItem({ ...item, bookmarkFolder: undefined, updatedAt: Date.now() })
+        )
+      );
+    }
+    showToast(`Deleted folder "${folderName}".`);
   };
 
   const handleSaveNote = async (question: StoredQuestion, note: string) => {
@@ -968,6 +1100,9 @@ export default function App() {
           onFinishStudySession={handleFinishStudySession}
           onRequeueEquation={handleRequeueEquation}
           onToggleFlag={handleToggleFlag}
+          bookmarkFolders={bookmarkFolders}
+          onSetBookmarkFolder={handleSetBookmarkFolder}
+          onAddBookmarkFolder={addBookmarkFolder}
           onSaveNote={handleSaveNote}
           onUpdateSubsection={(q, sub) => handleAssignSubsection([q.id], sub, q.deckId)}
           onAttachImages={() => setImportModal({ open: true, mode: 'attach_images' })}
@@ -1062,6 +1197,7 @@ export default function App() {
             decks={decks}
             activeDeck={activeDeck}
             questions={questions}
+            allBankQuestions={allBankQuestions}
             progressMap={progressMap}
             dailyGoal={dailyGoal}
             onSelectDeck={handleSelectDeck}
@@ -1072,6 +1208,8 @@ export default function App() {
               handleStartMultiEquation(ids, undefined, undefined, opts)
             }
             onStartDeckImages={handleStartDeckImages}
+            onOpenDeckChapter={handleOpenDeckChapter}
+            onOpenBankQuestion={handleOpenBankQuestion}
             onGoToChapters={() => setTab('chapters')}
           />
         )}
@@ -1080,10 +1218,12 @@ export default function App() {
             deck={activeDeck}
             decks={decks}
             questions={questions}
+            allBankQuestions={allBankQuestions}
             progressMap={progressMap}
             onStartChapter={handleStartChapter}
             onStartChapterImages={handleStartChapterImages}
             onOpenDeckChapter={handleOpenDeckChapter}
+            onOpenBankQuestion={handleOpenBankQuestion}
             onStartSubsection={handleStartSubsection}
             onStartCustomSession={handleStartCustomSession}
             onAssignSubsection={handleAssignSubsection}
@@ -1097,6 +1237,10 @@ export default function App() {
             questions={questions}
             progressMap={progressMap}
             examHistory={examHistory}
+            bookmarkFolders={bookmarkFolders}
+            onAddBookmarkFolder={addBookmarkFolder}
+            onDeleteBookmarkFolder={handleDeleteBookmarkFolder}
+            onSetBookmarkFolder={handleSetBookmarkFolder}
             onOpenQuestionList={(title, ids, deckIds) => {
               if (deckIds && deckIds.length > 1) {
                 handleStartMultiEquation(deckIds, ids, title);

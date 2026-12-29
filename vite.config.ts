@@ -80,6 +80,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/version.json'],
           navigateFallback: 'index.html',
@@ -145,7 +146,7 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'jszip'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'jszip', 'recharts'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

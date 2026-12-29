@@ -5,6 +5,7 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Search,
+  Shuffle,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -20,10 +21,12 @@ interface ChaptersViewProps {
   deck: DeckMeta | null;
   decks: DeckMeta[];
   questions: StoredQuestion[];
+  allBankQuestions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   onStartChapter: (chapter: string) => void;
   onStartChapterImages: (chapter: string) => void;
   onOpenDeckChapter: (deckId: string, chapter: string) => void;
+  onOpenBankQuestion: (deckId: string, questionId: string) => void;
   onStartSubsection: (chapter: string, subsection: string) => void;
   onAssignSubsection: (questionIds: string[], subsection: string) => Promise<void>;
   onSetChapterSubject: (chapter: string, subject: string) => Promise<void>;
@@ -61,10 +64,12 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   deck,
   decks,
   questions,
+  allBankQuestions,
   progressMap,
   onStartChapter,
   onStartChapterImages,
   onOpenDeckChapter,
+  onOpenBankQuestion,
   onStartSubsection,
   onAssignSubsection,
   onSetChapterSubject,
@@ -178,6 +183,59 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
     return rows;
   }, [decks, deck?.id, subjectTag]);
 
+  const deckNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of decks) m.set(d.id, d.name);
+    return m;
+  }, [decks]);
+
+  const crossBankSearch = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+
+    const otherChapters: Array<{
+      deckId: string;
+      deckName: string;
+      chapter: string;
+      count: number;
+      subject: string;
+    }> = [];
+    for (const d of decks) {
+      if (d.id === deck?.id) continue;
+      for (const ch of d.chapters) {
+        const effTag = (d.chapterSubjects?.[ch.name] ?? d.subject ?? '').trim();
+        if (`${ch.name} ${d.name} ${effTag}`.toLowerCase().includes(q)) {
+          otherChapters.push({
+            deckId: d.id,
+            deckName: d.name,
+            chapter: ch.name,
+            count: ch.count,
+            subject: effTag,
+          });
+        }
+      }
+    }
+
+    const pool = allBankQuestions.length > 0 ? allBankQuestions : questions;
+    const matchedQuestions: StoredQuestion[] = [];
+    let totalQuestions = 0;
+    for (const item of pool) {
+      const bankName = deckNameById.get(item.deckId) ?? '';
+      const hay =
+        `${item.id} ${bankName} ${item.chapter} ${item.subsection ?? ''} ${item.question} ${Object.values(item.options).join(' ')} ${item.explanation ?? ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        totalQuestions++;
+        if (matchedQuestions.length < 40) matchedQuestions.push(item);
+      }
+    }
+
+    return {
+      otherChapters: otherChapters.slice(0, 20),
+      questions: matchedQuestions,
+      totalQuestions,
+    };
+  }, [query, decks, deck?.id, allBankQuestions, questions, deckNameById]);
+
   const allSubsections = useMemo(() => {
     const map = new Map<string, number>();
     for (const q of questions) {
@@ -250,7 +308,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
           <p className="mt-0.5 text-sm text-[#636366] tabular-nums dark:text-[#AEAEB2]">
             {chapterStats.length} chapters
             {allSubsections.length > 0 ? ` · ${allSubsections.length} subsections` : ''} ·{' '}
-            {questions.length.toLocaleString()} questions
+            {questions.length.toLocaleString()} questions · Random equation active
           </p>
         </div>
         <button
@@ -271,9 +329,19 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter chapters or subsections…"
-            className="min-h-[44px] w-full rounded-xl bg-[#767680]/12 pl-10 pr-4 text-sm text-[#1C1C1E] placeholder:text-[#8E8E93] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7] dark:focus:bg-[#1C1C1E]"
+            placeholder="Search chapters, subsections, or questions across all banks…"
+            className="min-h-[44px] w-full rounded-xl bg-[#767680]/12 pl-10 pr-10 text-sm text-[#1C1C1E] placeholder:text-[#8E8E93] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#2C2C2E] dark:text-[#F5F5F7] dark:focus:bg-[#1C1C1E]"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-[#767680]/20 text-[#636366] dark:text-[#AEAEB2]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <select
@@ -466,7 +534,10 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                             {sub.accuracy !== null ? ` · ${sub.accuracy}% acc` : ''}
                           </p>
                         </div>
-                        <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC] dark:text-[#636366]" />
+                        <div className="flex items-center gap-1.5 shrink-0 text-[#007AFF] dark:text-[#409CFF]">
+                          <Shuffle className="h-3.5 w-3.5 opacity-75" />
+                          <ChevronRight className="h-4 w-4 text-[#C7C7CC] dark:text-[#636366]" />
+                        </div>
                       </button>
                     ))}
                   </div>
@@ -499,6 +570,70 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   </p>
                   <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
                     {item.deckName} · {item.count} Qs
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Cross-Bank Real-Time Search Results */}
+      {crossBankSearch && crossBankSearch.otherChapters.length > 0 && (
+        <section className="space-y-2">
+          <p className="px-1 text-xs font-medium text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+            Matching chapters in other banks ({crossBankSearch.otherChapters.length})
+          </p>
+          <div className="ios-card overflow-hidden">
+            {crossBankSearch.otherChapters.map((item, idx) => (
+              <button
+                key={`${item.deckId}::${item.chapter}`}
+                type="button"
+                onClick={() => onOpenDeckChapter(item.deckId, item.chapter)}
+                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[#F2F2F7]/70 min-h-[56px] dark:hover:bg-[#2C2C2E] ${
+                  idx > 0 ? 'border-t ios-separator' : ''
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    {item.chapter}
+                  </p>
+                  <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    {item.deckName}
+                    {item.subject ? ` · ${item.subject}` : ''} · {item.count} Qs
+                  </p>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {crossBankSearch && crossBankSearch.questions.length > 0 && (
+        <section className="space-y-2">
+          <p className="px-1 text-xs font-medium text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+            Matching questions across all banks ({crossBankSearch.totalQuestions.toLocaleString()}
+            {crossBankSearch.totalQuestions > 40 ? ' · showing first 40' : ''})
+          </p>
+          <div className="ios-card overflow-hidden">
+            {crossBankSearch.questions.map((item, idx) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onOpenBankQuestion(item.deckId, item.id)}
+                className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-[#F2F2F7]/70 dark:hover:bg-[#2C2C2E] ${
+                  idx > 0 ? 'border-t ios-separator' : ''
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+                    {deckNameById.get(item.deckId) ?? 'Bank'} · {item.chapter}
+                    {item.subsection ? ` › ${item.subsection}` : ''} · {item.id}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-sm text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    {item.question}
                   </p>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" />
@@ -843,11 +978,11 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({
   onClose,
   onStart,
 }) => {
-  const [mode, setMode] = useState<SessionMode>('study');
+  const [mode, setMode] = useState<SessionMode>('equation');
   const [filter, setFilter] = useState<SessionFilter>('all');
   const [shuffle, setShuffle] = useState(true);
   const [shuffleOptions, setShuffleOptions] = useState(false);
-  const [limit, setLimit] = useState<number | null>(25);
+  const [limit, setLimit] = useState<number | null>(null);
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<number | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [selectedSubs, setSelectedSubs] = useState<string[]>([]);
@@ -933,8 +1068,8 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({
             <div className="grid grid-cols-3 rounded-[11px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
               {(
                 [
-                  ['study', 'Study'],
                   ['equation', 'Equation'],
+                  ['study', 'Study'],
                   ['exam', 'Exam'],
                 ] as const
               ).map(([val, label]) => (
@@ -1041,12 +1176,14 @@ const CustomSessionSheet: React.FC<CustomSessionSheetProps> = ({
               </div>
             )}
 
-            <ToggleRow
-              label="Shuffle question order"
-              checked={shuffle}
-              onToggle={() => setShuffle((s) => !s)}
-              divider
-            />
+            {mode !== 'equation' && (
+              <ToggleRow
+                label="Shuffle question order"
+                checked={shuffle}
+                onToggle={() => setShuffle((s) => !s)}
+                divider
+              />
+            )}
             <ToggleRow
               label="Shuffle answer choices (A–E)"
               checked={shuffleOptions}

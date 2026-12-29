@@ -24,6 +24,7 @@ interface LibraryViewProps {
   decks: DeckMeta[];
   activeDeck: DeckMeta | null;
   questions: StoredQuestion[];
+  allBankQuestions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   dailyGoal: number;
   onSelectDeck: (deckId: string) => void;
@@ -34,6 +35,8 @@ interface LibraryViewProps {
   ) => void;
   onStartMultiEquation: (deckIds: string[], opts?: { imagesOnly?: boolean }) => void;
   onStartDeckImages: (deckId: string) => void;
+  onOpenDeckChapter: (deckId: string, chapter: string) => void;
+  onOpenBankQuestion: (deckId: string, questionId: string) => void;
   onGoToChapters: () => void;
 }
 
@@ -54,6 +57,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   decks,
   activeDeck,
   questions,
+  allBankQuestions,
   progressMap,
   dailyGoal,
   onSelectDeck,
@@ -62,8 +66,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onStartQuickSession,
   onStartMultiEquation,
   onStartDeckImages,
+  onOpenDeckChapter,
+  onOpenBankQuestion,
   onGoToChapters,
 }) => {
+  const [globalSearch, setGlobalSearch] = useState('');
   const [deckSearch, setDeckSearch] = useState('');
   const [deckSort, setDeckSort] = useState<'recent' | 'name' | 'count'>('recent');
   const [editingDeck, setEditingDeck] = useState<DeckMeta | null>(null);
@@ -72,6 +79,60 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [showEquationPicker, setShowEquationPicker] = useState(false);
   const [pickedBankIds, setPickedBankIds] = useState<string[]>([]);
   const [equationImagesOnly, setEquationImagesOnly] = useState(false);
+
+  const deckNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const d of decks) m.set(d.id, d.name);
+    return m;
+  }, [decks]);
+
+  const globalResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return null;
+
+    const chapters: Array<{
+      deckId: string;
+      deckName: string;
+      chapter: string;
+      count: number;
+      subject: string;
+    }> = [];
+    for (const d of decks) {
+      for (const ch of d.chapters) {
+        const effSub = (d.chapterSubjects?.[ch.name] ?? d.subject ?? '').trim();
+        const hay = `${ch.name} ${d.name} ${effSub}`.toLowerCase();
+        if (hay.includes(q)) {
+          chapters.push({
+            deckId: d.id,
+            deckName: d.name,
+            chapter: ch.name,
+            count: ch.count,
+            subject: effSub,
+          });
+        }
+      }
+    }
+
+    const questionPool = allBankQuestions.length > 0 ? allBankQuestions : questions;
+    const matchedQuestions: StoredQuestion[] = [];
+    let totalQuestions = 0;
+    for (const item of questionPool) {
+      const bankName = deckNameById.get(item.deckId) ?? '';
+      const hay =
+        `${item.id} ${bankName} ${item.chapter} ${item.subsection ?? ''} ${item.question} ${Object.values(item.options).join(' ')} ${item.explanation ?? ''}`.toLowerCase();
+      if (hay.includes(q)) {
+        totalQuestions++;
+        if (matchedQuestions.length < 40) matchedQuestions.push(item);
+      }
+    }
+
+    return {
+      chapters: chapters.slice(0, 20),
+      totalChapters: chapters.length,
+      questions: matchedQuestions,
+      totalQuestions,
+    };
+  }, [globalSearch, decks, allBankQuestions, questions, deckNameById]);
 
   const stats = useMemo(() => {
     let answered = 0;
@@ -224,6 +285,107 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-5 sm:px-6 lg:py-8">
+      {/* Real-time Cross-Bank Keyword Search */}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8E8E93]" />
+          <input
+            type="search"
+            value={globalSearch}
+            onChange={(e) => setGlobalSearch(e.target.value)}
+            placeholder="Search questions, chapters, or banks across all loaded banks…"
+            className="min-h-[46px] w-full rounded-2xl bg-white/90 pl-10 pr-10 text-sm text-[#1C1C1E] shadow-[var(--card-shadow)] placeholder:text-[#8E8E93] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF] dark:bg-[#1C1C1E]/92 dark:text-[#F5F5F7] dark:focus:bg-[#1C1C1E]"
+          />
+          {globalSearch && (
+            <button
+              type="button"
+              onClick={() => setGlobalSearch('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[#767680]/16 text-[#636366] hover:bg-[#767680]/25 dark:text-[#AEAEB2]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {globalResults && (
+          <div className="ios-card overflow-hidden animate-fade-in">
+            {globalResults.totalChapters === 0 && globalResults.totalQuestions === 0 ? (
+              <div className="px-5 py-8 text-center text-sm text-[#636366] dark:text-[#AEAEB2]">
+                No chapters or questions match &ldquo;{globalSearch.trim()}&rdquo;.
+              </div>
+            ) : (
+              <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--separator)]">
+                {globalResults.chapters.length > 0 && (
+                  <div>
+                    <div className="bg-[#F2F2F7]/75 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-[#636366] tabular-nums dark:bg-[#2C2C2E]/70 dark:text-[#AEAEB2]">
+                      Chapters ({globalResults.totalChapters})
+                    </div>
+                    {globalResults.chapters.map((ch, idx) => (
+                      <button
+                        key={`${ch.deckId}::${ch.chapter}`}
+                        type="button"
+                        onClick={() => {
+                          setGlobalSearch('');
+                          onOpenDeckChapter(ch.deckId, ch.chapter);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#F2F2F7]/70 dark:hover:bg-[#2C2C2E] ${
+                          idx > 0 ? 'border-t ios-separator' : ''
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                            {ch.chapter}
+                          </p>
+                          <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                            {ch.deckName}
+                            {ch.subject ? ` · ${ch.subject}` : ''} · {ch.count} Qs
+                          </p>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {globalResults.questions.length > 0 && (
+                  <div>
+                    <div className="bg-[#F2F2F7]/75 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-[#636366] tabular-nums dark:bg-[#2C2C2E]/70 dark:text-[#AEAEB2]">
+                      Questions ({globalResults.totalQuestions.toLocaleString()}
+                      {globalResults.totalQuestions > 40 ? ' · showing first 40' : ''})
+                    </div>
+                    {globalResults.questions.map((item, idx) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          setGlobalSearch('');
+                          onOpenBankQuestion(item.deckId, item.id);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[#F2F2F7]/70 dark:hover:bg-[#2C2C2E] ${
+                          idx > 0 ? 'border-t ios-separator' : ''
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-medium text-[#636366] dark:text-[#AEAEB2]">
+                            {deckNameById.get(item.deckId) ?? 'Bank'} · {item.chapter}
+                            {item.subsection ? ` › ${item.subsection}` : ''} · {item.id}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-sm text-[#1C1C1E] dark:text-[#F5F5F7]">
+                            {item.question}
+                          </p>
+                        </div>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#C7C7CC]" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Primary Active Deck Bento */}
       <div className="grid gap-5 lg:grid-cols-12 lg:items-stretch">
         <section className="ios-card flex min-w-0 flex-col justify-between p-5 sm:p-6 lg:col-span-8">
@@ -677,13 +839,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         {deck.name}
                       </p>
                       <p className="truncate text-xs text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+                        {isActive ? 'Active · ' : ''}
                         {deck.subject ? `${deck.subject} · ` : ''}
                         {deck.questionCount.toLocaleString()} Qs · {deck.chapterCount} ch ·{' '}
                         {deck.imageCount.toLocaleString()} imgs
                       </p>
                     </div>
                   </button>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {((deck.matchedImageCount ?? deck.imageCount) > 0 ||
                       deck.referencedImageCount > 0) && (
                       <button
@@ -691,10 +854,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         onClick={() => onStartDeckImages(deck.id)}
                         aria-label={`Practice image questions from ${deck.name}`}
                         title="Image-based questions only"
-                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#34C759]/12 px-2.5 text-xs font-semibold text-[#1E8E3E] hover:bg-[#34C759]/20 whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#34C759]/12 px-2.5 text-xs font-semibold text-[#1E8E3E] transition-all hover:bg-[#34C759]/20 active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
                       >
                         <ImageIcon className="h-3.5 w-3.5" />
-                        <span>Images</span>
+                        <span className="hidden sm:inline">Images</span>
                       </button>
                     )}
                     <button
@@ -705,16 +868,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         setDraftSubject(deck.subject ?? '');
                       }}
                       aria-label={`Edit ${deck.name}`}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-[#8E8E93] hover:bg-[#767680]/12 hover:text-[#1C1C1E] dark:hover:text-white"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-[#8E8E93] transition-colors hover:bg-[#767680]/12 hover:text-[#1C1C1E] dark:hover:text-white"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => onSelectDeck(deck.id)}
-                      className="min-h-[36px] rounded-lg px-2.5 text-xs font-semibold text-[#007AFF] dark:text-[#409CFF]"
+                      disabled={deck.questionCount === 0}
+                      onClick={() => onStartMultiEquation([deck.id])}
+                      title={`Start ${deck.name} in Equation Mode`}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#007AFF]/12 px-3 text-xs font-semibold text-[#007AFF] transition-all hover:bg-[#007AFF] hover:text-white active:scale-[0.97] disabled:opacity-40 whitespace-nowrap dark:bg-[#0A84FF]/18 dark:text-[#409CFF] dark:hover:bg-[#0A84FF] dark:hover:text-white"
                     >
-                      {isActive ? 'Open' : 'Switch'}
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>Open</span>
                     </button>
                   </div>
                 </div>
@@ -826,7 +992,7 @@ const QuickActionCard: React.FC<{
     type="button"
     disabled={disabled}
     onClick={onClick}
-    className="ios-card flex min-h-[108px] min-w-0 flex-col items-start justify-between p-4 text-left transition-all hover:shadow-md active:scale-[0.97] disabled:opacity-45 disabled:shadow-none"
+    className="ios-card flex min-h-[108px] min-w-0 flex-col items-start justify-between p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] disabled:opacity-45 disabled:hover:translate-y-0 disabled:shadow-none"
   >
     <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBg}`}>
       {icon}

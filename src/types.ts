@@ -67,6 +67,7 @@ export interface QuestionProgress {
   rightCount?: number;
   confidence?: 'again' | 'hard' | 'good';
   flagged: boolean;
+  bookmarkFolder?: string;
   note: string;
   answeredAt?: number;
   updatedAt: number;

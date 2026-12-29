@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Eye,
+  Folder,
   FolderPlus,
   Grid3x3,
   Info,
@@ -35,6 +36,7 @@ import {
   playWrongSound,
 } from '../lib/sound';
 import { ImageGallery } from './ImageGallery';
+import { BOOKMARK_FOLDER_PRESETS } from '../hooks/usePWA';
 
 interface SessionFinishSummary {
   correct: number;
@@ -70,6 +72,9 @@ interface MCQPlayerProps {
     newStreak: number
   ) => number | null;
   onToggleFlag: (question: StoredQuestion) => void;
+  bookmarkFolders: string[];
+  onSetBookmarkFolder: (question: StoredQuestion, folder: string) => Promise<void>;
+  onAddBookmarkFolder: (name: string) => void;
   onSaveNote: (question: StoredQuestion, note: string) => void;
   onUpdateSubsection: (question: StoredQuestion, subsection: string) => Promise<void>;
   onAttachImages: () => void;
@@ -142,6 +147,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   onFinishStudySession,
   onRequeueEquation,
   onToggleFlag,
+  bookmarkFolders,
+  onSetBookmarkFolder,
+  onAddBookmarkFolder,
   onSaveNote,
   onUpdateSubsection,
   onAttachImages,
@@ -155,6 +163,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const [subEditorOpen, setSubEditorOpen] = useState(false);
   const [subDraft, setSubDraft] = useState('');
   const [subSaving, setSubSaving] = useState(false);
+  const [folderEditorOpen, setFolderEditorOpen] = useState(false);
+  const [folderDraft, setFolderDraft] = useState('');
+  const [folderSaving, setFolderSaving] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [forceShowExplanation, setForceShowExplanation] = useState(false);
   const [eliminatedMap, setEliminatedMap] = useState<Record<string, string[]>>({});
@@ -168,6 +179,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   } | null>(null);
   const [equationSlotAnswers, setEquationSlotAnswers] = useState<Record<number, string>>({});
   const [equationBanner, setEquationBanner] = useState<string | null>(null);
+  const [flagAnimNonce, setFlagAnimNonce] = useState(0);
+  const touchSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastSavedStudyKeyRef = useRef<string>('');
 
   const qId = session.questionIds[session.currentIndex];
@@ -288,6 +301,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     setNoteOpen(Boolean(progress?.note));
     setSubDraft(question?.subsection ?? '');
     setSubEditorOpen(false);
+    setFolderDraft(progress?.bookmarkFolder ?? '');
+    setFolderEditorOpen(false);
     setForceShowExplanation(false);
     setEquationBanner(null);
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -385,6 +400,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const handleToggleFlagWithSound = () => {
     if (!question) return;
     playFlagSound(soundEnabled);
+    setFlagAnimNonce((n) => n + 1);
     onToggleFlag(question);
   };
 
@@ -423,6 +439,21 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
       playTapSound(soundEnabled);
     } finally {
       setSubSaving(false);
+    }
+  };
+
+  const handleSaveFolder = async (val: string) => {
+    if (!question) return;
+    const clean = val.trim();
+    setFolderSaving(true);
+    try {
+      if (clean) onAddBookmarkFolder(clean);
+      await onSetBookmarkFolder(question, clean);
+      setFolderDraft(clean);
+      setFolderEditorOpen(false);
+      playTapSound(soundEnabled);
+    } finally {
+      setFolderSaving(false);
     }
   };
 
@@ -536,6 +567,71 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const examAnsweredCount = Object.keys(session.examAnswers).length;
   const summaryStats = showSummary ? computeSessionMetrics() : null;
 
+  const liveStats = useMemo(() => {
+    let answered = 0;
+    let correct = 0;
+    let streak = 0;
+    for (let idx = 0; idx < session.questionIds.length; idx++) {
+      const id = session.questionIds[idx];
+      const q = questionsById.get(id);
+      if (!q) continue;
+      const ans = isExam
+        ? session.examAnswers[id]
+        : isEquation
+          ? equationSlotAnswers[idx]
+          : (progressMap.get(id)?.selectedOption ?? session.studyAnswers?.[id]);
+      if (ans) {
+        answered++;
+        if (ans === q.correct_answer) {
+          correct++;
+          streak++;
+        } else {
+          streak = 0;
+        }
+      }
+    }
+    return {
+      answered,
+      correct,
+      streak,
+      accuracy: answered > 0 ? Math.round((correct / answered) * 100) : null,
+    };
+  }, [
+    session.questionIds,
+    session.examAnswers,
+    session.studyAnswers,
+    questionsById,
+    progressMap,
+    equationSlotAnswers,
+    isExam,
+    isEquation,
+  ]);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchSwipeRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = touchSwipeRef.current;
+    touchSwipeRef.current = null;
+    if (!start || e.changedTouches.length !== 1) return;
+    if (showNavigator || showSummary || subEditorOpen || folderEditorOpen || noteOpen) return;
+    const dt = Date.now() - start.time;
+    if (dt > 500) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) > 74 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+      if (dx < 0 && !isLastQuestion) {
+        handleNavigate(session.currentIndex + 1);
+      } else if (dx > 0 && session.currentIndex > 0) {
+        handleNavigate(session.currentIndex - 1);
+      }
+    }
+  };
+
   const ringRadius = 46;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = summaryStats
@@ -544,13 +640,13 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
   return (
     <div className="relative flex min-h-[100dvh] flex-col">
-      {/* Compact Sticky Top Bar (48px) */}
+      {/* Compact Sticky Top Bar */}
       <header className="ios-glass sticky top-0 z-30 border-b ios-separator pt-safe">
-        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-2 px-2 sm:px-4">
+        <div className="mx-auto flex h-11 max-w-6xl items-center justify-between gap-2 px-2 sm:h-12 sm:px-4">
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex min-h-[44px] items-center gap-0.5 rounded-xl px-2 text-sm font-semibold text-[#007AFF] hover:bg-[#007AFF]/8 whitespace-nowrap shrink-0 dark:text-[#409CFF]"
+            className="inline-flex min-h-[44px] items-center gap-0.5 rounded-xl px-2 text-sm font-semibold text-[#007AFF] transition-colors hover:bg-[#007AFF]/8 active:scale-[0.97] whitespace-nowrap shrink-0 dark:text-[#409CFF]"
           >
             <ChevronLeft className="h-5 w-5" />
             <span>Back</span>
@@ -558,7 +654,12 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
           <div className="min-w-0 flex-1 text-center">
             <p className="truncate text-sm font-semibold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
-              {session.currentIndex + 1} of {session.questionIds.length}
+              {session.currentIndex + 1} / {session.questionIds.length}
+              {!isExam && liveStats.accuracy !== null ? (
+                <span className="ml-2 text-xs font-medium text-[#5C5C60] dark:text-[#AEAEB2]">
+                  · {liveStats.accuracy}%
+                </span>
+              ) : null}
             </p>
             <p className="truncate text-[11px] text-[#636366] dark:text-[#AEAEB2]">
               {isExam && !examSubmitted ? (
@@ -576,7 +677,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               ) : isEquation ? (
                 session.multiDeckNames?.[question.deckId]
                   ? `${session.multiDeckNames[question.deckId]} · ${question.chapter}`
-                  : `Equation · ${question.chapter}`
+                  : `${question.chapter}`
               ) : question.subsection ? (
                 `${question.chapter} › ${question.subsection}`
               ) : (
@@ -588,21 +689,35 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
           <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
+              onClick={onToggleSound}
+              aria-label={soundEnabled ? 'Mute sounds' : 'Enable sounds'}
+              title={soundEnabled ? 'Sound on' : 'Sound muted'}
+              className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl text-[#636366] transition-colors hover:bg-[#767680]/10 dark:text-[#AEAEB2]"
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
               onClick={handleToggleFlagWithSound}
               aria-label={isFlagged ? 'Remove flag' : 'Flag question'}
-              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
+              className={`flex h-11 w-10 items-center justify-center rounded-xl transition-colors ${
                 isFlagged
                   ? 'text-[#FF9500] dark:text-[#FF9F0A]'
                   : 'text-[#636366] hover:bg-[#767680]/10 dark:text-[#AEAEB2]'
               }`}
             >
-              <Bookmark className={`h-5 w-5 ${isFlagged ? 'fill-current' : ''}`} />
+              <Bookmark
+                key={flagAnimNonce}
+                className={`h-5 w-5 ${isFlagged ? 'fill-current' : ''} ${
+                  flagAnimNonce > 0 ? 'animate-bookmark-pop' : ''
+                }`}
+              />
             </button>
             <button
               type="button"
               onClick={() => setShowNavigator(true)}
               aria-label="Question navigator"
-              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#636366] hover:bg-[#767680]/10 dark:text-[#AEAEB2]"
+              className="flex h-11 w-10 items-center justify-center rounded-xl text-[#636366] transition-colors hover:bg-[#767680]/10 dark:text-[#AEAEB2]"
             >
               <Grid3x3 className="h-5 w-5" />
             </button>
@@ -610,7 +725,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         </div>
         <div className="h-[2px] w-full bg-[#E5E5EA]/70 dark:bg-[#2C2C2E]">
           <div
-            className="h-full bg-[#007AFF] transition-all duration-200 dark:bg-[#0A84FF]"
+            className="h-full bg-[#007AFF] transition-[width] duration-300 ease-out dark:bg-[#0A84FF]"
             style={{
               width: `${((session.currentIndex + 1) / session.questionIds.length) * 100}%`,
             }}
@@ -618,34 +733,35 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-[calc(6.25rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pt-6">
+      {/* Main Anchored Stage (zero layout jump when selecting options) */}
+      <main
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pt-6"
+      >
         <div
-          key={question.id}
-          className={`grid gap-5 animate-question-in ${
-            isRevealed ? 'lg:grid-cols-12 lg:items-start' : 'lg:grid-cols-12'
-          }`}
+          key={`${question.id}-${session.currentIndex}`}
+          className="grid gap-5 lg:grid-cols-12 lg:items-start animate-question-in"
         >
           {/* Left Column: Question Stem + Images + Options */}
-          <div
-            className={`min-w-0 ${
-              isRevealed ? 'space-y-4 lg:col-span-7' : 'space-y-4 lg:col-span-8 lg:col-start-3'
-            }`}
-          >
+          <div className="min-w-0 space-y-4 lg:col-span-7">
             <article className="ios-card p-5 sm:p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b ios-separator pb-3 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                  <span className="truncate font-medium">
+                  <span className="truncate font-medium tabular-nums">
                     {session.multiDeckNames?.[question.deckId]
                       ? `${session.multiDeckNames[question.deckId]} · `
                       : ''}
                     {question.id} · {question.chapter}
                     {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
                   </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setSubDraft(question.subsection ?? '');
+                      setFolderEditorOpen(false);
                       setSubEditorOpen((v) => !v);
                     }}
                     className="inline-flex items-center gap-1 font-semibold text-[#007AFF] hover:underline whitespace-nowrap dark:text-[#409CFF]"
@@ -653,31 +769,50 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     <FolderPlus className="h-3.5 w-3.5" />
                     <span>{question.subsection ? question.subsection : 'Subsection'}</span>
                   </button>
+                  {isFlagged && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFolderDraft(progress?.bookmarkFolder ?? '');
+                        setSubEditorOpen(false);
+                        setFolderEditorOpen((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[#B25E09] hover:underline whitespace-nowrap dark:text-[#FF9F0A]"
+                    >
+                      <Folder className="h-3.5 w-3.5" />
+                      <span>
+                        {progress?.bookmarkFolder?.trim() ? progress.bookmarkFolder.trim() : 'Folder'}
+                      </span>
+                    </button>
+                  )}
+                  {!isExam && !isEquation && selectedOption && (
+                    <button
+                      type="button"
+                      onClick={() => onResetQuestion(question)}
+                      className="inline-flex items-center gap-1 font-semibold text-[#007AFF] hover:underline whitespace-nowrap dark:text-[#409CFF]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Retry
+                    </button>
+                  )}
                 </div>
-                {!isExam && !isEquation && selectedOption && (
-                  <button
-                    type="button"
-                    onClick={() => onResetQuestion(question)}
-                    className="inline-flex items-center gap-1 font-semibold text-[#007AFF] hover:underline whitespace-nowrap shrink-0 dark:text-[#409CFF]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Retry
-                  </button>
-                )}
-                {isEquation && equationInfo && (
+              </div>
+
+              {isEquation && equationInfo && (
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
                   <span
-                    className={`text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                    className={
                       equationInfo.stage === 'priority'
                         ? 'text-[#D93025] dark:text-[#FF453A]'
                         : equationInfo.stage === 'cooled'
                           ? 'text-[#1E8E3E] dark:text-[#30D158]'
                           : 'text-[#007AFF] dark:text-[#409CFF]'
-                    }`}
+                    }
                   >
                     {equationBanner ?? equationInfo.label}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Inline Subsection Editor */}
               {subEditorOpen && (
@@ -730,6 +865,69 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                       ))}
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Inline Bookmark Folder Editor */}
+              {isFlagged && folderEditorOpen && (
+                <div className="mt-3 rounded-xl bg-[#FF9500]/10 p-3 animate-fade-in dark:bg-[#FF9F0A]/14">
+                  <label className="block text-[11px] font-semibold text-[#8C4A05] dark:text-[#FFD60A]">
+                    Bookmark folder for {question.id}
+                  </label>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      type="text"
+                      value={folderDraft}
+                      onChange={(e) => setFolderDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveFolder(folderDraft);
+                        if (e.key === 'Escape') setFolderEditorOpen(false);
+                      }}
+                      placeholder="e.g., High Yield, Exam Trap"
+                      className="min-h-[38px] min-w-0 flex-1 rounded-lg bg-white px-3 text-xs text-[#1C1C1E] placeholder:text-[#8E8E93] focus:outline-none focus:ring-2 focus:ring-[#FF9500] dark:bg-[#1C1C1E] dark:text-[#F5F5F7]"
+                    />
+                    <button
+                      type="button"
+                      disabled={folderSaving}
+                      onClick={() => handleSaveFolder(folderDraft)}
+                      className="min-h-[38px] rounded-lg bg-[#FF9500] px-3 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50 dark:bg-[#FF9F0A] dark:text-black"
+                    >
+                      Save
+                    </button>
+                    {progress?.bookmarkFolder && (
+                      <button
+                        type="button"
+                        disabled={folderSaving}
+                        onClick={() => handleSaveFolder('')}
+                        className="min-h-[38px] rounded-lg bg-[#767680]/15 px-2.5 text-xs font-semibold text-[#5C5C60] whitespace-nowrap dark:bg-[#3A3A3C] dark:text-[#E5E5EA]"
+                      >
+                        Unfile
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Array.from(new Set([...bookmarkFolders, ...BOOKMARK_FOLDER_PRESETS])).map(
+                      (folderName) => {
+                        const isCurrent =
+                          progress?.bookmarkFolder?.trim().toLowerCase() ===
+                          folderName.toLowerCase();
+                        return (
+                          <button
+                            key={folderName}
+                            type="button"
+                            onClick={() => handleSaveFolder(folderName)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              isCurrent
+                                ? 'bg-[#FF9500] text-white dark:bg-[#FF9F0A] dark:text-black'
+                                : 'bg-white text-[#1C1C1E] hover:bg-[#FF9500]/15 dark:bg-[#1C1C1E] dark:text-[#E5E5EA]'
+                            }`}
+                          >
+                            {folderName}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -816,9 +1014,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 return (
                   <div
                     key={isAnimatedPick ? `${key}-${answerFeedback.nonce}` : key}
-                    className={`flex items-stretch gap-1 rounded-2xl transition-all duration-150 ${containerStyle} ${feedbackAnimClass} ${
-                      isEliminated ? 'opacity-50' : ''
-                    }`}
+                    style={{ animationDelay: `${Math.min(displayIdx, 5) * 32}ms` }}
+                    className={`group flex items-stretch gap-1 rounded-2xl transition-all duration-200 ${containerStyle} ${
+                      isAnimatedPick ? feedbackAnimClass : 'animate-option-in'
+                    } ${isEliminated ? 'opacity-50' : ''}`}
                   >
                     <button
                       type="button"
@@ -826,10 +1025,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                       aria-checked={isSelected}
                       disabled={isRevealed && !isExam}
                       onClick={() => handleSelectOption(key)}
-                      className="flex min-w-0 flex-1 items-start gap-3.5 p-4 text-left min-h-[58px] active:scale-[0.99] disabled:active:scale-100"
+                      className="flex min-w-0 flex-1 items-start gap-3.5 p-4 text-left min-h-[58px] transition-transform active:scale-[0.985] disabled:active:scale-100"
                     >
                       <span
-                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors ${badgeStyle}`}
+                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold transition-transform duration-150 group-hover:scale-105 ${badgeStyle}`}
                       >
                         {displayLetter}
                       </span>
@@ -843,7 +1042,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                         </span>
                         {stateLabel && (
                           <span
-                            className={`mt-1 inline-flex items-center gap-1 text-xs font-semibold ${
+                            className={`mt-1.5 inline-flex items-center gap-1 text-xs font-semibold animate-fade-in ${
                               isCorrectKey
                                 ? 'text-[#1E8E3E] dark:text-[#30D158]'
                                 : 'text-[#D93025] dark:text-[#FF453A]'
@@ -865,10 +1064,10 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                             : `Cross out option ${displayLetter}`
                         }
                         title={isEliminated ? 'Restore choice' : 'Eliminate choice'}
-                        className={`mr-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                        className={`mr-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all ${
                           isEliminated
-                            ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
-                            : 'text-[#AEAEB2] hover:bg-[#767680]/10 hover:text-[#5C5C60] dark:hover:text-[#F5F5F7]'
+                            ? 'bg-[#007AFF]/12 text-[#007AFF] opacity-100 dark:bg-[#0A84FF]/20 dark:text-[#409CFF]'
+                            : 'text-[#AEAEB2] opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-[#767680]/10 hover:text-[#5C5C60] dark:hover:text-[#F5F5F7]'
                         }`}
                       >
                         <Strikethrough className="h-4 w-4" />
@@ -881,7 +1080,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
             {/* Confidence Rating (Study Mode after answering) */}
             {!isExam && selectedOption && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/80 px-4 py-2.5 shadow-sm dark:bg-[#1C1C1E]/90">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/85 px-4 py-2.5 shadow-sm animate-reveal-panel dark:bg-[#1C1C1E]/90">
                 <span className="text-xs font-medium text-[#5C5C60] dark:text-[#AEAEB2]">
                   How confident?
                 </span>
@@ -902,7 +1101,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                           playTapSound(soundEnabled);
                           onSetConfidence(question, val);
                         }}
-                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all ${
+                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all active:scale-95 ${
                           isActive
                             ? `${activeCls} ring-1 ring-current`
                             : 'bg-[#767680]/10 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
@@ -917,12 +1116,12 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             )}
 
             {/* Secondary actions under options */}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {!isExam && !isRevealed && (
                 <button
                   type="button"
                   onClick={() => setForceShowExplanation(true)}
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm hover:bg-[#E5E5EA]/70 dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
                 >
                   <Eye className="h-3.5 w-3.5" />
                   Reveal Explanation
@@ -931,7 +1130,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setNoteOpen((v) => !v)}
-                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm hover:bg-[#E5E5EA]/70 dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-semibold text-[#1C1C1E] shadow-sm transition-all hover:bg-[#E5E5EA]/70 active:scale-[0.97] dark:bg-[#1C1C1E] dark:text-[#F5F5F7] dark:border dark:border-white/10"
               >
                 <StickyNote className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#409CFF]" />
                 {progress?.note ? 'Edit Note' : 'Add Note'}
@@ -940,7 +1139,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
 
             {/* Personal Note Editor */}
             {noteOpen && (
-              <div className="ios-card p-4 animate-fade-in">
+              <div className="ios-card p-4 animate-reveal-panel">
                 <label className="block text-xs font-semibold text-[#636366] dark:text-[#AEAEB2]">
                   Personal Study Note (saved offline)
                 </label>
@@ -965,11 +1164,11 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             )}
           </div>
 
-          {/* Right Column (Desktop) / Below Options (Mobile): Explanation & Figures */}
-          {isRevealed && (
-            <aside className="min-w-0 space-y-4 lg:col-span-5 lg:sticky lg:top-[4.75rem] lg:max-h-[calc(100dvh-10rem)] lg:overflow-y-auto lg:pr-0.5 animate-fade-in">
-              <div className="ios-card p-5 sm:p-6">
-                <div className="flex items-start gap-2.5">
+          {/* Right Column (Desktop always anchored) / Below Options (Mobile once revealed) */}
+          <aside className="min-w-0 space-y-4 lg:col-span-5 lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100dvh-9.5rem)] lg:overflow-y-auto lg:pr-0.5">
+            {isRevealed ? (
+              <div className="ios-card p-5 sm:p-6 animate-reveal-panel">
+                <div className="flex items-start gap-2.5 border-b ios-separator pb-3.5">
                   {selectedOption === question.correct_answer ? (
                     <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#1E8E3E] dark:text-[#30D158]" />
                   ) : selectedOption ? (
@@ -977,16 +1176,25 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                   ) : (
                     <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
                   )}
-                  <h2 className="min-w-0 text-base font-semibold leading-snug text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7]">
-                    Answer: {question.correct_answer}
-                    {question.options[question.correct_answer]
-                      ? ` · ${question.options[question.correct_answer]}`
-                      : ''}
-                  </h2>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-[#636366] dark:text-[#AEAEB2]">
+                      {selectedOption === question.correct_answer
+                        ? 'Correct'
+                        : selectedOption
+                          ? 'Incorrect'
+                          : 'Explanation'}
+                    </p>
+                    <h2 className="mt-0.5 text-base font-semibold leading-snug text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7]">
+                      Answer: {question.correct_answer}
+                      {question.options[question.correct_answer]
+                        ? ` · ${question.options[question.correct_answer]}`
+                        : ''}
+                    </h2>
+                  </div>
                 </div>
 
                 {explanationBlocks.length > 0 ? (
-                  <div className="mt-4 space-y-2.5 text-[14.5px] leading-[1.62] text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
+                  <div className="mt-4 space-y-2.5 text-[14.5px] leading-[1.65] text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]">
                     {explanationBlocks.map((b, i) => {
                       if (b.type === 'heading') {
                         return (
@@ -1010,7 +1218,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     })}
                   </div>
                 ) : (
-                  <p className="mt-3 text-sm text-[#636366] dark:text-[#AEAEB2]">
+                  <p className="mt-4 text-sm text-[#636366] dark:text-[#AEAEB2]">
                     No additional explanation text provided for this question.
                   </p>
                 )}
@@ -1020,11 +1228,11 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     <h3 className="text-xs font-bold text-[#636366] dark:text-[#AEAEB2]">
                       Why other options are wrong
                     </h3>
-                    <div className="mt-2.5 space-y-2.5">
+                    <div className="mt-2.5 space-y-2">
                       {uniqueWhyWrong.map((item) => (
                         <div
                           key={item.option}
-                          className="text-sm leading-relaxed text-[#2C2C2E] wrap-anywhere dark:text-[#E5E5EA]"
+                          className="rounded-xl bg-[#767680]/6 px-3 py-2.5 text-sm leading-relaxed text-[#2C2C2E] wrap-anywhere dark:bg-[#2C2C2E]/70 dark:text-[#E5E5EA]"
                         >
                           <span className="font-semibold text-[#D93025] dark:text-[#FF453A]">
                             Option {item.option}:{' '}
@@ -1048,19 +1256,59 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                   </div>
                 )}
               </div>
-            </aside>
-          )}
+            ) : (
+              <div className="hidden lg:block ios-card p-5 space-y-4">
+                <div>
+                  <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    {session.title}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    Select an answer choice to reveal the full explanation and distractor breakdown.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5 border-t ios-separator pt-4 text-center">
+                  <div>
+                    <p className="text-lg font-bold text-[#1C1C1E] tabular-nums dark:text-[#F5F5F7]">
+                      {liveStats.answered}
+                    </p>
+                    <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Answered</p>
+                  </div>
+                  <div>
+                    <p className="text-lg font-bold text-[#007AFF] tabular-nums dark:text-[#409CFF]">
+                      {isExam && !examSubmitted
+                        ? 'Hidden'
+                        : liveStats.accuracy !== null
+                          ? `${liveStats.accuracy}%`
+                          : '—'}
+                    </p>
+                    <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Accuracy</p>
+                  </div>
+                  <div>
+                    <p className="text-lg font-bold text-[#1E8E3E] tabular-nums dark:text-[#30D158]">
+                      {isExam && !examSubmitted ? '—' : liveStats.streak}
+                    </p>
+                    <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Streak</p>
+                  </div>
+                </div>
+
+                <div className="border-t ios-separator pt-3.5 text-[11px] text-[#636366] dark:text-[#AEAEB2]">
+                  Shortcuts: A–E answer · Space next · F bookmark · N note · E explain
+                </div>
+              </div>
+            )}
+          </aside>
         </div>
       </main>
 
       {/* Floating Liquid Glass Bottom Action Dock */}
-      <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-        <div className="ios-glass-dock pointer-events-auto mx-auto flex h-[56px] max-w-6xl items-center justify-between gap-2 rounded-[26px] px-2 sm:gap-3 sm:px-3">
+      <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.45rem,env(safe-area-inset-bottom))]">
+        <div className="ios-glass-dock pointer-events-auto mx-auto flex h-[48px] max-w-6xl items-center justify-between gap-2 rounded-[24px] px-1.5 sm:h-[54px] sm:gap-3 sm:px-3">
           <button
             type="button"
             disabled={session.currentIndex === 0}
             onClick={() => handleNavigate(session.currentIndex - 1)}
-            className="inline-flex min-h-[42px] items-center justify-center gap-1 rounded-[18px] bg-[#767680]/10 px-3.5 text-sm font-semibold text-[#1C1C1E] transition-all hover:bg-[#767680]/16 active:scale-[0.97] disabled:opacity-35 whitespace-nowrap sm:px-4 dark:bg-white/10 dark:text-[#F5F5F7]"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1 rounded-[18px] bg-[#767680]/10 px-3.5 text-sm font-semibold text-[#1C1C1E] transition-all hover:bg-[#767680]/16 active:scale-[0.96] disabled:opacity-35 whitespace-nowrap sm:px-4 dark:bg-white/10 dark:text-[#F5F5F7]"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Prev</span>
@@ -1070,7 +1318,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             <button
               type="button"
               onClick={handleFinishClick}
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-[18px] bg-[#34C759]/12 px-4 text-sm font-semibold text-[#1E8E3E] transition-all hover:bg-[#34C759]/20 active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-[18px] bg-[#34C759]/12 px-4 text-sm font-semibold text-[#1E8E3E] transition-all hover:bg-[#34C759]/20 active:scale-[0.96] whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
             >
               <CheckCircle2 className="h-4 w-4" />
               <span>{examSubmitted ? 'Score' : 'Finish'}</span>
@@ -1081,7 +1329,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             <button
               type="button"
               onClick={handleFinishClick}
-              className="inline-flex min-h-[42px] min-w-[116px] items-center justify-center gap-1.5 rounded-[18px] bg-[#1E8E3E] px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(30,142,62,0.55)] transition-all hover:bg-[#197834] active:scale-[0.97] whitespace-nowrap dark:bg-[#30D158] dark:text-black"
+              className="inline-flex min-h-[40px] min-w-[116px] items-center justify-center gap-1.5 rounded-[18px] bg-[#1E8E3E] px-5 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(30,142,62,0.55)] transition-all hover:bg-[#197834] active:scale-[0.96] whitespace-nowrap dark:bg-[#30D158] dark:text-black"
             >
               <CheckCircle2 className="h-4 w-4" />
               <span>{examSubmitted ? 'View Score' : 'Finish'}</span>
@@ -1090,7 +1338,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
             <button
               type="button"
               onClick={() => handleNavigate(session.currentIndex + 1)}
-              className="inline-flex min-h-[42px] min-w-[104px] items-center justify-center gap-1 rounded-[18px] bg-[#007AFF] px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.97] whitespace-nowrap sm:min-w-[116px] sm:px-5 dark:bg-[#0A84FF]"
+              className="inline-flex min-h-[40px] min-w-[104px] items-center justify-center gap-1 rounded-[18px] bg-[#007AFF] px-4 text-sm font-semibold text-white shadow-[0_6px_16px_-6px_rgba(0,122,255,0.55)] transition-all hover:bg-[#0062CC] active:scale-[0.96] whitespace-nowrap sm:min-w-[116px] sm:px-5 dark:bg-[#0A84FF]"
             >
               <span>Next</span>
               <ChevronRight className="h-4 w-4" />

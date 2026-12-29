@@ -378,3 +378,54 @@ export function useSoundPref() {
   return { soundEnabled, setSoundEnabled };
 }
 
+const BOOKMARK_FOLDERS_KEY = 'meddeck-bookmark-folders';
+
+export const BOOKMARK_FOLDER_PRESETS = [
+  'High Yield',
+  'Exam Trap',
+  'Weak Concepts',
+  'Images to Memorize',
+];
+
+export function useBookmarkFolders() {
+  const [folders, setFolders] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(BOOKMARK_FOLDERS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((x) => x.trim());
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOOKMARK_FOLDERS_KEY, JSON.stringify(folders));
+    } catch {
+      // ignore storage errors
+    }
+  }, [folders]);
+
+  const addFolder = useCallback((rawName: string): string | null => {
+    const name = rawName.trim();
+    if (!name) return null;
+    setFolders((prev) => {
+      if (prev.some((f) => f.toLowerCase() === name.toLowerCase())) return prev;
+      return [...prev, name];
+    });
+    return name;
+  }, []);
+
+  const removeFolder = useCallback((name: string) => {
+    setFolders((prev) => prev.filter((f) => f.toLowerCase() !== name.toLowerCase()));
+  }, []);
+
+  return { folders, addFolder, removeFolder };
+}

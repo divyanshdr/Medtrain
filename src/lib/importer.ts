@@ -1220,19 +1220,28 @@ export function exportStudySheetMarkdown(
   deck: DeckMeta,
   questions: Question[],
   progressMap: Map<string, QuestionProgress>,
-  filter: 'flagged' | 'noted' | 'incorrect'
+  filter: 'flagged' | 'noted' | 'incorrect',
+  folderFilter?: string
 ): number {
   const selected = questions.filter((q) => {
     const p = progressMap.get(q.id);
     if (!p) return false;
-    if (filter === 'flagged') return p.flagged;
+    if (filter === 'flagged') {
+      if (!p.flagged) return false;
+      if (!folderFilter || folderFilter === '__all__') return true;
+      if (folderFilter === '__unfiled__') return !p.bookmarkFolder?.trim();
+      return (p.bookmarkFolder ?? '').trim().toLowerCase() === folderFilter.toLowerCase();
+    }
     if (filter === 'noted') return Boolean(p.note?.trim());
     return Boolean(p.selectedOption && p.isCorrect === false);
   });
   if (selected.length === 0) return 0;
 
   const titleMap = {
-    flagged: 'Flagged Questions',
+    flagged:
+      folderFilter && folderFilter !== '__all__'
+        ? `Flagged · ${folderFilter === '__unfiled__' ? 'Unfiled' : folderFilter}`
+        : 'Flagged Questions',
     noted: 'Personal Study Notes',
     incorrect: 'Missed Questions Review',
   };
@@ -1248,8 +1257,12 @@ export function exportStudySheetMarkdown(
 
   selected.forEach((q, idx) => {
     const p = progressMap.get(q.id);
+    const folderTag =
+      filter === 'flagged' && p?.bookmarkFolder?.trim()
+        ? ` · [${p.bookmarkFolder.trim()}]`
+        : '';
     lines.push(
-      `## ${idx + 1}. [${q.id}] ${q.chapter}${q.subsection ? ` › ${q.subsection}` : ''}`
+      `## ${idx + 1}. [${q.id}] ${q.chapter}${q.subsection ? ` › ${q.subsection}` : ''}${folderTag}`
     );
     lines.push(``);
     lines.push(q.question);
@@ -1273,8 +1286,12 @@ export function exportStudySheetMarkdown(
     lines.push(``);
   });
 
+  const suffix =
+    filter === 'flagged' && folderFilter && folderFilter !== '__all__'
+      ? `flagged_${folderFilter === '__unfiled__' ? 'unfiled' : folderFilter.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
+      : filter;
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-  triggerDownload(blob, `${deck.name.toLowerCase().replace(/\s+/g, '_')}_${filter}.md`);
+  triggerDownload(blob, `${deck.name.toLowerCase().replace(/\s+/g, '_')}_${suffix}.md`);
   return selected.length;
 }
 
