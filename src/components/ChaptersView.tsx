@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   FolderPlus,
+  Image as ImageIcon,
   Search,
   SlidersHorizontal,
   X,
@@ -21,6 +22,7 @@ interface ChaptersViewProps {
   questions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   onStartChapter: (chapter: string) => void;
+  onStartChapterImages: (chapter: string) => void;
   onOpenDeckChapter: (deckId: string, chapter: string) => void;
   onStartSubsection: (chapter: string, subsection: string) => void;
   onAssignSubsection: (questionIds: string[], subsection: string) => Promise<void>;
@@ -61,6 +63,7 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
   questions,
   progressMap,
   onStartChapter,
+  onStartChapterImages,
   onOpenDeckChapter,
   onStartSubsection,
   onAssignSubsection,
@@ -403,6 +406,17 @@ export const ChaptersView: React.FC<ChaptersViewProps> = ({
                   </button>
 
                   <div className="flex items-center gap-0.5 shrink-0 pl-1">
+                    {ch.images > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onStartChapterImages(ch.name)}
+                        aria-label={`Practice image questions in ${ch.name}`}
+                        title={`${ch.images} image questions only`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1E8E3E] hover:bg-[#34C759]/12 dark:text-[#30D158]"
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setOrganizingChapter(ch.name)}

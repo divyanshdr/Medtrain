@@ -32,6 +32,8 @@ interface LibraryViewProps {
   onStartQuickSession: (
     kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation'
   ) => void;
+  onStartMultiEquation: (deckIds: string[], opts?: { imagesOnly?: boolean }) => void;
+  onStartDeckImages: (deckId: string) => void;
   onGoToChapters: () => void;
 }
 
@@ -58,6 +60,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRenameDeck,
   onOpenImport,
   onStartQuickSession,
+  onStartMultiEquation,
+  onStartDeckImages,
   onGoToChapters,
 }) => {
   const [deckSearch, setDeckSearch] = useState('');
@@ -65,6 +69,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [editingDeck, setEditingDeck] = useState<DeckMeta | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftSubject, setDraftSubject] = useState('');
+  const [showEquationPicker, setShowEquationPicker] = useState(false);
+  const [pickedBankIds, setPickedBankIds] = useState<string[]>([]);
+  const [equationImagesOnly, setEquationImagesOnly] = useState(false);
 
   const stats = useMemo(() => {
     let answered = 0;
@@ -364,30 +371,188 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </section>
       </div>
 
-      {/* Equation Mode (Whole-Bank Adaptive Random) */}
-      <section>
-        <button
-          type="button"
-          disabled={questions.length === 0}
-          onClick={() => onStartQuickSession('equation')}
-          className="ios-card group flex w-full items-center justify-between gap-4 p-4 sm:p-5 text-left transition-all hover:shadow-md active:scale-[0.99] disabled:opacity-45"
-        >
+      {/* Equation Mode (Whole-Bank / Multi-Bank Adaptive Random) */}
+      <section className="ios-card p-4 sm:p-5">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3.5">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#007AFF] to-[#5856D6] text-white shadow-sm">
               <Shuffle className="h-5 w-5" />
             </span>
             <div className="min-w-0">
               <p className="text-[15px] font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-                Equation Mode · Whole Bank
+                Equation Mode · Balanced Random
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-[#5C5C60] dark:text-[#AEAEB2]">
-                All {questions.length.toLocaleString()} Qs randomly in one go — missed questions appear more until you get 2 right in a row
+                {decks.length > 1
+                  ? `${decks.reduce((acc, d) => acc + d.questionCount, 0).toLocaleString()} Qs across ${decks.length} banks — missed items return more until 2 right in a row`
+                  : `All ${questions.length.toLocaleString()} Qs randomly in one go — missed questions appear more until you get 2 right in a row`}
               </p>
             </div>
           </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-[#C7C7CC] transition-transform group-hover:translate-x-0.5 dark:text-[#636366]" />
-        </button>
+
+          {decks.length > 1 ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={decks.reduce((acc, d) => acc + d.questionCount, 0) === 0}
+                onClick={() => onStartMultiEquation(decks.map((d) => d.id))}
+                className="min-h-[42px] rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
+              >
+                All Banks ({decks.reduce((acc, d) => acc + d.questionCount, 0).toLocaleString()})
+              </button>
+              <button
+                type="button"
+                disabled={questions.length === 0}
+                onClick={() => onStartQuickSession('equation')}
+                className="min-h-[42px] rounded-xl bg-[#767680]/12 px-3.5 text-xs font-semibold text-[#1C1C1E] transition-colors hover:bg-[#767680]/18 whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+              >
+                This Bank ({questions.length.toLocaleString()})
+              </button>
+              {decks.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickedBankIds(decks.map((d) => d.id));
+                    setShowEquationPicker(true);
+                  }}
+                  className="min-h-[42px] rounded-xl bg-[#767680]/12 px-3 text-xs font-semibold text-[#007AFF] transition-colors hover:bg-[#767680]/18 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#409CFF]"
+                >
+                  Pick
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {stats.withImages > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onStartMultiEquation([activeDeck.id], { imagesOnly: true })}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#34C759]/14 px-3.5 text-xs font-semibold text-[#1E8E3E] transition-colors hover:bg-[#34C759]/22 whitespace-nowrap tabular-nums dark:bg-[#30D158]/16 dark:text-[#30D158]"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Images ({stats.withImages})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={questions.length === 0}
+                onClick={() => onStartQuickSession('equation')}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap shrink-0 disabled:opacity-45 dark:bg-[#0A84FF]"
+              >
+                <span>Start</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </section>
+
+      {/* Multi-Bank Equation Picker Sheet */}
+      {showEquationPicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4 animate-fade-in"
+          onClick={() => setShowEquationPicker(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pick banks for Equation Mode"
+            className="flex max-h-[85dvh] w-full max-w-md flex-col rounded-t-[28px] bg-[#F2F2F7] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-[24px] animate-sheet-up sm:animate-pop-in dark:bg-[#1C1C1E]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#C7C7CC] sm:hidden dark:bg-[#48484A]" />
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                Combine Banks
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowEquationPicker(false)}
+                aria-label="Close"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#E5E5EA] text-[#636366] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-[#636366] dark:text-[#AEAEB2]">
+              Select which banks to mix into one balanced random Equation run.
+            </p>
+            <div className="mt-4 ios-card max-h-60 overflow-y-auto divide-y divide-[var(--separator)]">
+              {decks.map((d) => {
+                const isOn = pickedBankIds.includes(d.id);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() =>
+                      setPickedBankIds((prev) =>
+                        prev.includes(d.id) ? prev.filter((id) => id !== d.id) : [...prev, d.id]
+                      )
+                    }
+                    className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left min-h-[52px] ${
+                      isOn ? 'bg-[#007AFF]/8' : ''
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                        {d.name}
+                      </p>
+                      <p className="truncate text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                        {d.subject ? `${d.subject} · ` : ''}
+                        {d.questionCount.toLocaleString()} Qs
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 text-xs font-semibold ${
+                        isOn ? 'text-[#007AFF] dark:text-[#409CFF]' : 'text-[#8E8E93]'
+                      }`}
+                    >
+                      {isOn ? 'Included' : 'Add'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-sm font-medium text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#F5F5F7]">
+              <span className="inline-flex items-center gap-2">
+                <ImageIcon className="h-4 w-4 text-[#1E8E3E] dark:text-[#30D158]" />
+                Images-only questions
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={equationImagesOnly}
+                onClick={() => setEquationImagesOnly((v) => !v)}
+                className={`relative inline-flex h-[28px] w-[48px] shrink-0 items-center rounded-full transition-colors ${
+                  equationImagesOnly ? 'bg-[#34C759] dark:bg-[#30D158]' : 'bg-[#767680]/30 dark:bg-[#3A3A3C]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-[24px] w-[24px] transform rounded-full bg-white shadow transition-transform ${
+                    equationImagesOnly ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </button>
+            </label>
+            <button
+              type="button"
+              disabled={pickedBankIds.length === 0}
+              onClick={() => {
+                setShowEquationPicker(false);
+                onStartMultiEquation(pickedBankIds, { imagesOnly: equationImagesOnly });
+              }}
+              className="mt-4 min-h-[48px] w-full rounded-xl bg-[#007AFF] text-sm font-semibold text-white hover:bg-[#0066D6] disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
+            >
+              {equationImagesOnly ? 'Start Images-Only Equation' : 'Start Equation'} (
+              {decks
+                .filter((d) => pickedBankIds.includes(d.id))
+                .reduce((acc, d) => acc + d.questionCount, 0)
+                .toLocaleString()}{' '}
+              Qs pool)
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Quick Study Modes */}
       <section>
@@ -519,6 +684,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </div>
                   </button>
                   <div className="flex items-center gap-1 shrink-0">
+                    {((deck.matchedImageCount ?? deck.imageCount) > 0 ||
+                      deck.referencedImageCount > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => onStartDeckImages(deck.id)}
+                        aria-label={`Practice image questions from ${deck.name}`}
+                        title="Image-based questions only"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[#34C759]/12 px-2.5 text-xs font-semibold text-[#1E8E3E] hover:bg-[#34C759]/20 whitespace-nowrap dark:bg-[#30D158]/16 dark:text-[#30D158]"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>Images</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

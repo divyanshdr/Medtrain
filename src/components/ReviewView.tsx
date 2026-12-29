@@ -15,7 +15,7 @@ interface ReviewViewProps {
   questions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   examHistory: ExamRecord[];
-  onOpenQuestionList: (title: string, questionIds: string[]) => void;
+  onOpenQuestionList: (title: string, questionIds: string[], deckIds?: string[]) => void;
   onOpenImport: () => void;
   onToast: (message: string) => void;
 }
@@ -350,7 +350,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
               <button
                 key={ex.id}
                 type="button"
-                onClick={() => onOpenQuestionList(`Review: ${ex.title}`, ex.questionIds)}
+                onClick={() => onOpenQuestionList(`Review: ${ex.title}`, ex.questionIds, ex.deckIds)}
                 className={`flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left hover:bg-[#F2F2F7]/70 dark:hover:bg-[#2C2C2E] ${
                   idx > 0 ? 'border-t ios-separator' : ''
                 }`}

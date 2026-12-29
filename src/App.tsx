@@ -85,6 +85,12 @@ export default function App() {
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [multiDeckQuestionsByKey, setMultiDeckQuestionsByKey] = useState<Map<string, StoredQuestion>>(
+    new Map()
+  );
+  const [multiDeckProgressByKey, setMultiDeckProgressByKey] = useState<Map<string, QuestionProgress>>(
+    new Map()
+  );
   const dragDepthRef = useRef(0);
   const equationRequeueCountsRef = useRef<Record<string, number>>({});
 
@@ -314,10 +320,185 @@ export default function App() {
     }
   };
 
+  const handleStartMultiEquation = async (
+    targetDeckIds: string[],
+    preselectedIds?: string[],
+    customTitle?: string,
+    opts?: { imagesOnly?: boolean }
+  ) => {
+    const validIds = targetDeckIds.filter((id) => decks.some((d) => d.id === id));
+    if (validIds.length === 0) return;
+    const onlyImages = Boolean(opts?.imagesOnly);
+
+    // Single bank chosen -> use standard single-bank equation session
+    if (validIds.length === 1 && !preselectedIds) {
+      const onlyId = validIds[0];
+      let targetQs = questions;
+      let targetProg = progressMap;
+      if (onlyId !== activeDeckId) {
+        setActiveDeckId(onlyId);
+        const [qs, prog, history] = await Promise.all([
+          getDeckQuestions(onlyId),
+          getDeckProgress(onlyId),
+          getDeckExamHistory(onlyId),
+        ]);
+        targetQs = qs;
+        targetProg = prog;
+        setQuestions(qs);
+        setProgressMap(prog);
+        setExamHistory(history);
+      }
+      const filteredQs = onlyImages
+        ? targetQs.filter(
+            (q) => q.question_images.length > 0 || q.explanation_images.length > 0
+          )
+        : targetQs;
+      if (filteredQs.length === 0) {
+        showToast('No image-based questions in this bank.');
+        return;
+      }
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(
+        filteredQs.map((q) => q.id),
+        targetProg
+      );
+      openSession(
+        onlyImages ? 'Equation · Images Only' : 'Equation Mode',
+        ordered,
+        'equation',
+        0,
+        { shuffleOptions: false }
+      );
+      return;
+    }
+
+    const loaded = await Promise.all(
+      validIds.map(async (dId) => {
+        const [qs, prog] = await Promise.all([
+          getDeckQuestions(dId),
+          getDeckProgress(dId),
+        ]);
+        const meta = decks.find((d) => d.id === dId);
+        return { dId, name: meta?.name ?? 'Bank', qs, prog };
+      })
+    );
+
+    const qByKey = new Map<string, StoredQuestion>();
+    const pByKey = new Map<string, QuestionProgress>();
+    const names: Record<string, string> = {};
+    const allKeys: string[] = [];
+
+    for (const entry of loaded) {
+      names[entry.dId] = entry.name;
+      for (const q of entry.qs) {
+        if (onlyImages && q.question_images.length === 0 && q.explanation_images.length === 0) {
+          continue;
+        }
+        qByKey.set(q.key, q);
+        allKeys.push(q.key);
+        const p = entry.prog.get(q.id);
+        if (p) pByKey.set(q.key, p);
+      }
+    }
+
+    if (allKeys.length === 0) {
+      showToast(
+        onlyImages
+          ? 'No image-based questions found in the selected banks.'
+          : 'No questions found in the selected banks.'
+      );
+      return;
+    }
+
+    setMultiDeckQuestionsByKey(qByKey);
+    setMultiDeckProgressByKey(pByKey);
+    equationRequeueCountsRef.current = {};
+
+    const ordered = preselectedIds
+      ? preselectedIds.filter((k) => qByKey.has(k))
+      : weightedShuffleIds(allKeys, pByKey);
+
+    const title =
+      customTitle ??
+      (onlyImages
+        ? `Equation · Images Only (${validIds.length} Banks)`
+        : validIds.length === decks.length
+          ? `Equation Mode · All Banks (${validIds.length})`
+          : `Equation Mode · ${validIds.length} Banks`);
+
+    setSession({
+      id: `sess-multi-${Date.now()}`,
+      title,
+      mode: 'equation',
+      questionIds: ordered,
+      currentIndex: 0,
+      startedAt: Date.now(),
+      examAnswers: {},
+      examFlags: {},
+      isMultiDeck: true,
+      multiDeckIds: validIds,
+      multiDeckNames: names,
+    });
+  };
+
+  const handleStartDeckImages = async (deckId: string) => {
+    const meta = decks.find((d) => d.id === deckId);
+    let targetQs = questions;
+    let targetProg = progressMap;
+    if (deckId !== activeDeckId) {
+      setActiveDeckId(deckId);
+      try {
+        localStorage.setItem(ACTIVE_DECK_KEY, deckId);
+      } catch {
+        // ignore
+      }
+      const [qs, prog, history] = await Promise.all([
+        getDeckQuestions(deckId),
+        getDeckProgress(deckId),
+        getDeckExamHistory(deckId),
+      ]);
+      targetQs = qs;
+      targetProg = prog;
+      setQuestions(qs);
+      setProgressMap(prog);
+      setExamHistory(history);
+    }
+    const ids = targetQs
+      .filter((q) => q.question_images.length > 0 || q.explanation_images.length > 0)
+      .map((q) => q.id);
+    if (ids.length === 0) {
+      showToast('No image-based questions found in this bank.');
+      return;
+    }
+    const firstOpen = ids.findIndex((id) => !targetProg.get(id)?.selectedOption);
+    openSession(
+      meta ? `${meta.name} · Images` : 'Image-Based Questions',
+      ids,
+      'study',
+      firstOpen >= 0 ? firstOpen : 0
+    );
+  };
+
   const handleStartChapter = (chapter: string) => {
     const ids = questions.filter((q) => q.chapter === chapter).map((q) => q.id);
     const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
     openSession(chapter, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
+  };
+
+  const handleStartChapterImages = (chapter: string) => {
+    const ids = questions
+      .filter(
+        (q) =>
+          q.chapter === chapter &&
+          (q.question_images.length > 0 || q.explanation_images.length > 0)
+      )
+      .map((q) => q.id);
+    if (ids.length === 0) {
+      showToast('No image-based questions in this chapter.');
+      return;
+    }
+    const firstOpen = ids.findIndex((id) => !progressMap.get(id)?.selectedOption);
+    openSession(`${chapter} · Images`, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
   };
 
   const handleOpenDeckChapter = async (deckId: string, chapter: string) => {
@@ -365,14 +546,32 @@ export default function App() {
     openSession(`${chapter} › ${subsection}`, ids, 'study', firstOpen >= 0 ? firstOpen : 0);
   };
 
-  const handleAssignSubsection = async (questionIds: string[], subsection: string) => {
-    if (!activeDeck || questionIds.length === 0) return;
+  const handleAssignSubsection = async (
+    questionIds: string[],
+    subsection: string,
+    overrideDeckId?: string
+  ) => {
+    const targetDeckId = overrideDeckId ?? activeDeck?.id;
+    if (!targetDeckId || questionIds.length === 0) return;
     const trimmed = subsection.trim();
-    await bulkUpdateQuestionSubsections(activeDeck.id, questionIds, trimmed);
+    await bulkUpdateQuestionSubsections(targetDeckId, questionIds, trimmed);
     const idSet = new Set(questionIds);
-    setQuestions((prev) =>
-      prev.map((q) => (idSet.has(q.id) ? { ...q, subsection: trimmed || undefined } : q))
-    );
+    if (targetDeckId === activeDeckId) {
+      setQuestions((prev) =>
+        prev.map((q) => (idSet.has(q.id) ? { ...q, subsection: trimmed || undefined } : q))
+      );
+    }
+    if (session?.isMultiDeck) {
+      setMultiDeckQuestionsByKey((prev) => {
+        const copy = new Map(prev);
+        for (const qId of questionIds) {
+          const k = `${targetDeckId}::${qId}`;
+          const existing = copy.get(k);
+          if (existing) copy.set(k, { ...existing, subsection: trimmed || undefined });
+        }
+        return copy;
+      });
+    }
     showToast(
       trimmed
         ? `Assigned "${trimmed}" to ${questionIds.length} ${questionIds.length === 1 ? 'question' : 'questions'}.`
@@ -452,13 +651,21 @@ export default function App() {
 
   const upsertProgress = async (
     questionId: string,
-    patch: Partial<QuestionProgress>
+    patch: Partial<QuestionProgress>,
+    overrideDeckId?: string
   ) => {
-    if (!activeDeck) return;
-    const prev = progressMap.get(questionId);
+    const targetDeckId = overrideDeckId ?? activeDeck?.id;
+    if (!targetDeckId) return;
+    const fullKey = `${targetDeckId}::${questionId}`;
+    const prev =
+      session?.isMultiDeck
+        ? multiDeckProgressByKey.get(fullKey)
+        : targetDeckId === activeDeckId
+          ? progressMap.get(questionId)
+          : undefined;
     const next: QuestionProgress = {
-      key: `${activeDeck.id}::${questionId}`,
-      deckId: activeDeck.id,
+      key: fullKey,
+      deckId: targetDeckId,
       questionId,
       selectedOption: prev?.selectedOption,
       isCorrect: prev?.isCorrect,
@@ -473,36 +680,51 @@ export default function App() {
       ...patch,
       updatedAt: Date.now(),
     };
-    setProgressMap((m) => {
-      const copy = new Map(m);
-      copy.set(questionId, next);
-      return copy;
-    });
+    if (targetDeckId === activeDeckId) {
+      setProgressMap((m) => {
+        const copy = new Map(m);
+        copy.set(questionId, next);
+        return copy;
+      });
+    }
+    if (session?.isMultiDeck) {
+      setMultiDeckProgressByKey((m) => {
+        const copy = new Map(m);
+        copy.set(fullKey, next);
+        return copy;
+      });
+    }
     await saveProgressItem(next);
   };
 
   const handleAnswerStudy = async (question: StoredQuestion, option: string) => {
     const isCorrect = option === question.correct_answer;
-    const prev = progressMap.get(question.id);
+    const prev = session?.isMultiDeck
+      ? multiDeckProgressByKey.get(question.key)
+      : progressMap.get(question.id);
     const prevWrong =
       prev?.wrongCount ?? (prev?.selectedOption && prev.isCorrect === false ? 1 : 0);
     const prevRight =
       prev?.rightCount ?? (prev?.selectedOption && prev.isCorrect === true ? 1 : 0);
     setSession((s) =>
       s
-        ? { ...s, studyAnswers: { ...(s.studyAnswers ?? {}), [question.id]: option } }
+        ? { ...s, studyAnswers: { ...(s.studyAnswers ?? {}), [question.key]: option } }
         : null
     );
-    await upsertProgress(question.id, {
-      selectedOption: option,
-      isCorrect,
-      attempts: (prev?.attempts ?? 0) + 1,
-      streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
-      wrongCount: isCorrect ? prevWrong : prevWrong + 1,
-      rightCount: isCorrect ? prevRight + 1 : prevRight,
-      answeredAt: Date.now(),
-    });
-    await persistLastPosition(question);
+    await upsertProgress(
+      question.id,
+      {
+        selectedOption: option,
+        isCorrect,
+        attempts: (prev?.attempts ?? 0) + 1,
+        streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
+        wrongCount: isCorrect ? prevWrong : prevWrong + 1,
+        rightCount: isCorrect ? prevRight + 1 : prevRight,
+        answeredAt: Date.now(),
+      },
+      question.deckId
+    );
+    if (!session?.isMultiDeck) await persistLastPosition(question);
   };
 
   const handleRequeueEquation = (
@@ -542,23 +764,29 @@ export default function App() {
   };
 
   const handleResetQuestion = async (question: StoredQuestion) => {
-    await upsertProgress(question.id, {
-      selectedOption: undefined,
-      isCorrect: undefined,
-    });
+    await upsertProgress(
+      question.id,
+      {
+        selectedOption: undefined,
+        isCorrect: undefined,
+      },
+      question.deckId
+    );
   };
 
   const handleSetConfidence = async (
     question: StoredQuestion,
     confidence: 'again' | 'hard' | 'good'
   ) => {
-    await upsertProgress(question.id, { confidence });
+    await upsertProgress(question.id, { confidence }, question.deckId);
   };
 
   const handleToggleFlag = async (question: StoredQuestion) => {
-    const current = progressMap.get(question.id)?.flagged ?? false;
+    const current = session?.isMultiDeck
+      ? (multiDeckProgressByKey.get(question.key)?.flagged ?? false)
+      : (progressMap.get(question.id)?.flagged ?? false);
     const nextVal = !current;
-    await upsertProgress(question.id, { flagged: nextVal });
+    await upsertProgress(question.id, { flagged: nextVal }, question.deckId);
     if (session?.mode === 'exam') {
       setSession((s) =>
         s ? { ...s, examFlags: { ...s.examFlags, [question.id]: nextVal } } : null
@@ -567,7 +795,7 @@ export default function App() {
   };
 
   const handleSaveNote = async (question: StoredQuestion, note: string) => {
-    await upsertProgress(question.id, { note });
+    await upsertProgress(question.id, { note }, question.deckId);
     showToast('Note saved offline.');
   };
 
@@ -644,6 +872,7 @@ export default function App() {
       durationSeconds: summary.durationSeconds,
       completedAt: Date.now(),
       questionIds: session.questionIds,
+      deckIds: session.isMultiDeck ? session.multiDeckIds : undefined,
     };
     await saveExamRecord(record);
     setExamHistory((prev) => [record, ...prev]);
@@ -718,8 +947,8 @@ export default function App() {
         <MCQPlayer
           deckId={activeDeck.id}
           session={session}
-          questionsById={questionsById}
-          progressMap={progressMap}
+          questionsById={session.isMultiDeck ? multiDeckQuestionsByKey : questionsById}
+          progressMap={session.isMultiDeck ? multiDeckProgressByKey : progressMap}
           allSubsections={allSubsections}
           fontSize={fontSize}
           soundEnabled={soundEnabled}
@@ -740,7 +969,7 @@ export default function App() {
           onRequeueEquation={handleRequeueEquation}
           onToggleFlag={handleToggleFlag}
           onSaveNote={handleSaveNote}
-          onUpdateSubsection={(q, sub) => handleAssignSubsection([q.id], sub)}
+          onUpdateSubsection={(q, sub) => handleAssignSubsection([q.id], sub, q.deckId)}
           onAttachImages={() => setImportModal({ open: true, mode: 'attach_images' })}
         />
         <ImportModal
@@ -839,6 +1068,10 @@ export default function App() {
             onRenameDeck={handleRenameDeck}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}
             onStartQuickSession={handleStartQuickSession}
+            onStartMultiEquation={(ids, opts) =>
+              handleStartMultiEquation(ids, undefined, undefined, opts)
+            }
+            onStartDeckImages={handleStartDeckImages}
             onGoToChapters={() => setTab('chapters')}
           />
         )}
@@ -849,6 +1082,7 @@ export default function App() {
             questions={questions}
             progressMap={progressMap}
             onStartChapter={handleStartChapter}
+            onStartChapterImages={handleStartChapterImages}
             onOpenDeckChapter={handleOpenDeckChapter}
             onStartSubsection={handleStartSubsection}
             onStartCustomSession={handleStartCustomSession}
@@ -863,7 +1097,13 @@ export default function App() {
             questions={questions}
             progressMap={progressMap}
             examHistory={examHistory}
-            onOpenQuestionList={(title, ids) => openSession(title, ids, 'study')}
+            onOpenQuestionList={(title, ids, deckIds) => {
+              if (deckIds && deckIds.length > 1) {
+                handleStartMultiEquation(deckIds, ids, title);
+              } else {
+                openSession(title, ids, 'study');
+              }
+            }}
             onOpenImport={() => setImportModal({ open: true, mode: 'bundle' })}
             onToast={showToast}
           />

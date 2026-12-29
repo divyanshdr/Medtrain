@@ -353,7 +353,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
         const nextWrong = isCorrect ? prevWrong : prevWrong + 1;
         const nextStreak = isCorrect ? prevStreak + 1 : 0;
 
-        const gap = onRequeueEquation?.(question.id, nextWrong, isCorrect, nextStreak) ?? null;
+        const gap = onRequeueEquation?.(qId, nextWrong, isCorrect, nextStreak) ?? null;
         if (!isCorrect) {
           setEquationBanner(
             gap ? `Boosted · returns randomly in ~${gap} Qs` : 'Boosted · high priority'
@@ -574,7 +574,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                   · {examAnsweredCount} answered
                 </span>
               ) : isEquation ? (
-                `Equation · ${question.chapter}`
+                session.multiDeckNames?.[question.deckId]
+                  ? `${session.multiDeckNames[question.deckId]} · ${question.chapter}`
+                  : `Equation · ${question.chapter}`
               ) : question.subsection ? (
                 `${question.chapter} › ${question.subsection}`
               ) : (
@@ -634,6 +636,9 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C5C60] dark:text-[#AEAEB2]">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
                   <span className="truncate font-medium">
+                    {session.multiDeckNames?.[question.deckId]
+                      ? `${session.multiDeckNames[question.deckId]} · `
+                      : ''}
                     {question.id} · {question.chapter}
                     {question.pdf_page ? ` · p.${question.pdf_page}` : ''}
                   </span>
@@ -744,7 +749,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               {question.question_images.length > 0 && (
                 <div className="mt-5">
                   <ImageGallery
-                    deckId={deckId}
+                    deckId={question.deckId || deckId}
                     paths={question.question_images}
                     label="Question Figure"
                     onAttachImages={onAttachImages}
@@ -1034,7 +1039,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 {question.explanation_images.length > 0 && (
                   <div className="mt-5 border-t ios-separator pt-4">
                     <ImageGallery
-                      deckId={deckId}
+                      deckId={question.deckId || deckId}
                       paths={question.explanation_images}
                       label="Explanation Figure"
                       onAttachImages={onAttachImages}

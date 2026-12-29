@@ -84,6 +84,7 @@ export interface ExamRecord {
   durationSeconds: number;
   completedAt: number;
   questionIds: string[];
+  deckIds?: string[];
 }
 
 export type SessionMode = 'study' | 'exam' | 'equation';
@@ -111,6 +112,9 @@ export interface ActiveSession {
   timeLimitSeconds?: number;
   shuffleOptions?: boolean;
   eliminatedOptions?: Record<string, string[]>;
+  isMultiDeck?: boolean;
+  multiDeckIds?: string[];
+  multiDeckNames?: Record<string, string>;
 }
 
 export interface ImportProgress {
