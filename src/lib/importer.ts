@@ -464,10 +464,10 @@ function extractStemText(r: Record<string, unknown>): string {
 }
 
 function normalizeFingerprint(stem: string, options: Record<string, string>, images: string[]): string {
-  const stemKey = stem.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 140);
+  const stemKey = stem.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const optKey = Object.values(options)
     .slice(0, 4)
-    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24))
+    .map((v) => v.toLowerCase().replace(/[^a-z0-9]+/g, ''))
     .join('|');
   const imgKey = images.length > 0 ? getBasename(images[0]) : '';
   return `${stemKey}::${optKey}::${imgKey}`;
@@ -518,6 +518,7 @@ function normalizeRawEntries(
     ].flatMap((v) => (Array.isArray(v) ? v : v !== undefined && v !== null ? [v] : []));
     const rawEImages = [
       r.explanation_images,
+      r.explanationImages,
       r.explanation_image,
       r.solution_images,
       r.explanation_figures,
@@ -735,7 +736,17 @@ function extractEntriesFromCandidates(candidates: JsonCandidate[]): {
       const fallbackChapter =
         ordered.length > 1 ? cleanChapterFromPath(cand.name) : undefined;
       for (const root of roots) {
+        const start = rawEntries.length;
         collectRawQuestions(root, cand.name, fallbackChapter, rawEntries);
+        const moduleName = (root as { moduleName?: unknown } | null)?.moduleName;
+        if (typeof moduleName === 'string' && /\bPYQ$/i.test(moduleName.trim())) {
+          for (const entry of rawEntries.slice(start)) {
+            const topic = entry.raw.chapter ?? entry.raw.topic;
+            if (typeof topic === 'string' && !/\bPYQ$/i.test(topic)) {
+              entry.raw = { ...entry.raw, chapter: `${topic} - PYQ` };
+            }
+          }
+        }
       }
       const added = rawEntries.length - before;
       if (added > 0) {
@@ -755,7 +766,7 @@ function extractEntriesFromCandidates(candidates: JsonCandidate[]): {
   return { rawEntries, fileCounts, jsonFilesRead, jsonFilesSkipped, parseErrors };
 }
 
-export async function importCompiledFiles(
+async function importOneBank(
   fileList: File[] | FileList,
   onProgress?: (p: ImportProgress) => void,
   options?: { mergeIntoDeckId?: string }
@@ -1032,6 +1043,112 @@ async function finalizeImport({
     totalImagesSaved: allImages.length,
     diagnostics,
     mergedIntoExisting: Boolean(existingDeck),
+  };
+}
+
+/**
+ * A "bundle" ZIP holds one ZIP per subject instead of JSON files. Returns those
+ * inner ZIPs, or the file itself when it is a normal bank.
+ */
+async function expandBundle(file: File, depth = 0): Promise<File[]> {
+  if (depth > 2 || !file.name.toLowerCase().endsWith('.zip')) return [file];
+  const zip = await JSZip.loadAsync(file);
+  const entries = Object.values(zip.files).filter(
+    (e) => !e.dir && !e.name.includes('__MACOSX/') && !(e.name.split('/').pop() || '').startsWith('.')
+  );
+  const inner = entries.filter((e) => e.name.toLowerCase().endsWith('.zip'));
+  if (inner.length === 0 || entries.some((e) => /\.(json|jsonl|ndjson)$/i.test(e.name))) {
+    return [file];
+  }
+  inner.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+
+  const out: File[] = [];
+  for (const entry of inner) {
+    // "05-Pharmacology-1489.zip" becomes a bank named "Pharmacology"
+    const name = (entry.name.split('/').pop() || entry.name)
+      .replace(/^\d+[-_ ]+/, '')
+      .replace(/[-_ ]+\d+(?=\.zip$)/i, '');
+    const child = new File([await entry.async('blob')], name, { type: 'application/zip' });
+    out.push(...(await expandBundle(child, depth + 1)));
+  }
+  return out;
+}
+
+export async function importCompiledFiles(
+  fileList: File[] | FileList,
+  onProgress?: (p: ImportProgress) => void,
+  options?: { mergeIntoDeckId?: string }
+): Promise<ImportResult> {
+  const files = Array.from(fileList).filter((f) => !f.name.startsWith('.'));
+  const expanded: File[] = [];
+  let isBundle = false;
+  for (const f of files) {
+    const parts = await expandBundle(f);
+    if (parts.length !== 1 || parts[0] !== f) isBundle = true;
+    expanded.push(...parts);
+  }
+  if (!isBundle) return importOneBank(files, onProgress, options);
+
+  // Each inner ZIP becomes its own bank, so image names cannot collide between subjects
+  const results: ImportResult[] = [];
+  const failures: string[] = [];
+  for (let i = 0; i < expanded.length; i++) {
+    const part = expanded[i];
+    try {
+      results.push(
+        await importOneBank(
+          [part],
+          (p) =>
+            onProgress?.({
+              ...p,
+              stage: p.stage === 'done' ? 'parsing' : p.stage,
+              message: `${i + 1}/${expanded.length} ${part.name.replace(/\.zip$/i, '')}: ${p.message}`,
+            }),
+          options
+        )
+      );
+    } catch (err) {
+      failures.push(`${part.name}: ${err instanceof Error ? err.message : 'Import failed'}`);
+    }
+  }
+  if (results.length === 0) {
+    throw new Error(failures[0] ?? 'No question banks were found in the ZIP.');
+  }
+
+  const sum = (pick: (r: ImportResult) => number) => results.reduce((t, r) => t + pick(r), 0);
+  const merged = Boolean(options?.mergeIntoDeckId);
+  const last = results[results.length - 1];
+  // Summary for the dialog only; every bank has already been saved on its own
+  const deck: DeckMeta = merged
+    ? last.deck
+    : {
+        ...results[0].deck,
+        name: `${results.length} question banks`,
+        questionCount: sum((r) => r.deck.questionCount),
+        chapterCount: sum((r) => r.deck.chapterCount),
+        referencedImageCount: sum((r) => r.deck.referencedImageCount),
+      };
+
+  return {
+    deck,
+    matchedImages: sum((r) => r.matchedImages),
+    missingImages: sum((r) => r.missingImages),
+    totalImagesSaved: sum((r) => r.totalImagesSaved),
+    mergedIntoExisting: merged,
+    diagnostics: {
+      totalFound: sum((r) => r.diagnostics.totalFound),
+      loadedCount: sum((r) => r.diagnostics.loadedCount),
+      duplicatesMerged: sum((r) => r.diagnostics.duplicatesMerged),
+      skippedCount: sum((r) => r.diagnostics.skippedCount),
+      skippedReasons: [...results.flatMap((r) => r.diagnostics.skippedReasons), ...failures],
+      jsonFilesRead: sum((r) => r.diagnostics.jsonFilesRead),
+      jsonFilesSkipped: sum((r) => r.diagnostics.jsonFilesSkipped),
+      files: results.map((r) => ({
+        name: merged ? r.diagnostics.files[0]?.name ?? r.deck.name : r.deck.name,
+        count: r.diagnostics.loadedCount,
+      })),
+      importedAt: Date.now(),
+    },
   };
 }
 
