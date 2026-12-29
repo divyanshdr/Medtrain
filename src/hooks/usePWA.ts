@@ -429,3 +429,26 @@ export function useBookmarkFolders() {
 
   return { folders, addFolder, removeFolder };
 }
+
+const SHUFFLE_OPTIONS_KEY = 'meddeck-shuffle-options';
+
+export function useShuffleOptionsPref() {
+  const [shuffleOptionsPref, setShuffleOptionsPref] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SHUFFLE_OPTIONS_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHUFFLE_OPTIONS_KEY, String(shuffleOptionsPref));
+    } catch {
+      // ignore
+    }
+  }, [shuffleOptionsPref]);
+
+  return { shuffleOptionsPref, setShuffleOptionsPref };
+}
+

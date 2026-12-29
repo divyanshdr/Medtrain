@@ -27,6 +27,7 @@ import type {
 } from '../types';
 import { getUniqueWhyWrong, parseExplanationBlocks } from '../lib/textFormat';
 import { computeQuestionWeight } from '../lib/equation';
+import { formatIntervalLabel, previewIntervalDays } from '../lib/srs';
 import {
   playCorrectSound,
   playFinishSound,
@@ -324,10 +325,13 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
     if (!question) return [];
     const entries = Object.entries(question.options);
     if (session.shuffleOptions && entries.length > 1) {
-      return deterministicShuffle(entries, `${session.id}::${question.id}`);
+      return deterministicShuffle(
+        entries,
+        `${session.id}::${question.id}::${isEquation ? session.currentIndex : 0}`
+      );
     }
     return entries;
-  }, [question, session.id, session.shuffleOptions]);
+  }, [question, session.id, session.shuffleOptions, session.currentIndex, isEquation]);
 
   const explanationBlocks = useMemo(
     () => parseExplanationBlocks(question?.explanation),
@@ -1093,6 +1097,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                     ] as const
                   ).map(([val, label, activeCls]) => {
                     const isActive = progress?.confidence === val;
+                    const days = previewIntervalDays(progress, val);
                     return (
                       <button
                         key={val}
@@ -1101,13 +1106,13 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                           playTapSound(soundEnabled);
                           onSetConfidence(question, val);
                         }}
-                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all active:scale-95 ${
+                        className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all active:scale-95 tabular-nums whitespace-nowrap ${
                           isActive
                             ? `${activeCls} ring-1 ring-current`
                             : 'bg-[#767680]/10 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
                         }`}
                       >
-                        {label}
+                        {label} · {formatIntervalLabel(days)}
                       </button>
                     );
                   })}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { getBasename, getImageBlob, guessImageMime } from '../lib/db';
 
@@ -266,17 +266,51 @@ interface LightboxProps {
   onClose: () => void;
 }
 
+const MIN_SCALE = 1;
+const MAX_SCALE = 4;
+
 const ImageLightbox: React.FC<LightboxProps> = ({ images, index, onChangeIndex, onClose }) => {
-  const [zoomed, setZoomed] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+
+  const pinchRef = useRef<{
+    dist: number;
+    startScale: number;
+  } | null>(null);
+  const panRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+    time: number;
+  } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+
   const current = images[index];
 
+  const resetZoom = () => {
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
   useEffect(() => {
-    setZoomed(false);
+    resetZoom();
   }, [index]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
+      if (e.key === '+' || e.key === '=') setScale((s) => Math.min(MAX_SCALE, Number((s + 0.5).toFixed(2))));
+      if (e.key === '-') {
+        setScale((s) => {
+          const next = Math.max(MIN_SCALE, Number((s - 0.5).toFixed(2)));
+          if (next === 1) setOffset({ x: 0, y: 0 });
+          return next;
+        });
+      }
+      if (e.key === '0') resetZoom();
       if (e.key === 'ArrowRight' && images.length > 1) onChangeIndex((index + 1) % images.length);
       if (e.key === 'ArrowLeft' && images.length > 1)
         onChangeIndex((index - 1 + images.length) % images.length);
@@ -285,34 +319,193 @@ const ImageLightbox: React.FC<LightboxProps> = ({ images, index, onChangeIndex, 
     return () => window.removeEventListener('keydown', onKey);
   }, [index, images.length, onChangeIndex, onClose]);
 
+  const clampScale = (val: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, Number(val.toFixed(2))));
+
+  const applyScale = (next: number) => {
+    const clamped = clampScale(next);
+    setScale(clamped);
+    if (clamped <= 1.02) {
+      setScale(1);
+      setOffset({ x: 0, y: 0 });
+    }
+  };
+
+  const toggleDoubleTapZoom = () => {
+    if (scale > 1.15) {
+      resetZoom();
+    } else {
+      setScale(2.5);
+      setOffset({ x: 0, y: 0 });
+    }
+  };
+
+  const getTouchDist = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      pinchRef.current = {
+        dist: getTouchDist(e.touches[0], e.touches[1]),
+        startScale: scale,
+      };
+      panRef.current = null;
+      return;
+    }
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      panRef.current = {
+        startX: t.clientX,
+        startY: t.clientY,
+        origX: offset.x,
+        origY: offset.y,
+        moved: false,
+        time: Date.now(),
+      };
+      setDragging(true);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      const dist = getTouchDist(e.touches[0], e.touches[1]);
+      if (pinchRef.current.dist > 0) {
+        const ratio = dist / pinchRef.current.dist;
+        applyScale(pinchRef.current.startScale * ratio);
+      }
+      return;
+    }
+    if (e.touches.length === 1 && panRef.current) {
+      const t = e.touches[0];
+      const dx = t.clientX - panRef.current.startX;
+      const dy = t.clientY - panRef.current.startY;
+      if (Math.hypot(dx, dy) > 6) {
+        panRef.current.moved = true;
+      }
+      if (scale > 1) {
+        setOffset({
+          x: panRef.current.origX + dx,
+          y: panRef.current.origY + dy,
+        });
+      }
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (e.touches.length < 2) {
+      pinchRef.current = null;
+    }
+    if (e.touches.length === 0 && panRef.current) {
+      const p = panRef.current;
+      panRef.current = null;
+      setDragging(false);
+      const t = e.changedTouches[0];
+      const dx = t.clientX - p.startX;
+      const dy = t.clientY - p.startY;
+      const dt = Date.now() - p.time;
+
+      // Horizontal swipe between images when unzoomed
+      if (scale <= 1.05 && images.length > 1 && dt < 450 && Math.abs(dx) > 68 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+        if (dx < 0) onChangeIndex((index + 1) % images.length);
+        else onChangeIndex((index - 1 + images.length) % images.length);
+        return;
+      }
+
+      // Double tap toggle
+      if (!p.moved && dt < 280) {
+        const prevTap = lastTapRef.current;
+        const now = Date.now();
+        if (prevTap && now - prevTap.time < 320 && Math.hypot(t.clientX - prevTap.x, t.clientY - prevTap.y) < 36) {
+          lastTapRef.current = null;
+          toggleDoubleTapZoom();
+        } else {
+          lastTapRef.current = { time: now, x: t.clientX, y: t.clientY };
+        }
+      }
+    }
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (scale <= 1) return;
+    e.preventDefault();
+    panRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: offset.x,
+      origY: offset.y,
+      moved: false,
+      time: Date.now(),
+    };
+    setDragging(true);
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!dragging || !panRef.current || scale <= 1) return;
+    const dx = e.clientX - panRef.current.startX;
+    const dy = e.clientY - panRef.current.startY;
+    if (Math.hypot(dx, dy) > 4) panRef.current.moved = true;
+    setOffset({
+      x: panRef.current.origX + dx,
+      y: panRef.current.origY + dy,
+    });
+  };
+
+  const handleMouseUp = () => {
+    panRef.current = null;
+    setDragging(false);
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    e.stopPropagation();
+    const delta = e.deltaY < 0 ? 0.28 : -0.28;
+    applyScale(scale + delta);
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white animate-fade-in"
+      className="fixed inset-0 z-[70] flex flex-col bg-black/95 text-white animate-fade-in select-none"
       role="dialog"
       aria-modal="true"
       aria-label="Image viewer"
     >
-      <div className="flex items-center justify-between gap-4 px-4 py-3 pt-safe">
+      <div className="flex items-center justify-between gap-3 px-4 py-3 pt-safe border-b border-white/10">
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{current.caption}</p>
           <p className="text-xs text-white/65 tabular-nums">
-            {index + 1} / {images.length}
+            {index + 1} / {images.length} · Pinch or double-tap to zoom
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setZoomed((z) => !z)}
-            aria-label={zoomed ? 'Zoom out' : 'Zoom in'}
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+            disabled={scale <= MIN_SCALE}
+            onClick={() => applyScale(scale - 0.5)}
+            aria-label="Zoom out"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20 disabled:opacity-35"
           >
-            {zoomed ? <ZoomOut className="h-5 w-5" /> : <ZoomIn className="h-5 w-5" />}
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={resetZoom}
+            aria-label="Reset zoom"
+            className="min-h-[40px] rounded-full bg-white/12 px-2.5 text-xs font-semibold tabular-nums text-white hover:bg-white/20 whitespace-nowrap"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            type="button"
+            disabled={scale >= MAX_SCALE}
+            onClick={() => applyScale(scale + 0.5)}
+            aria-label="Zoom in"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20 disabled:opacity-35"
+          >
+            <ZoomIn className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close image viewer"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-white/12 text-white hover:bg-white/20"
+            className="ml-1 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
           >
             <X className="h-5 w-5" />
           </button>
@@ -320,24 +513,36 @@ const ImageLightbox: React.FC<LightboxProps> = ({ images, index, onChangeIndex, 
       </div>
 
       <div
-        className={`relative flex flex-1 items-center justify-center p-4 ${
-          zoomed ? 'overflow-auto' : 'overflow-hidden'
+        className={`relative flex flex-1 items-center justify-center overflow-hidden touch-none p-4 ${
+          scale > 1 ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
         }`}
-        onClick={onClose}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onWheel={handleWheel}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          toggleDoubleTapZoom();
+        }}
+        onClick={() => {
+          if (scale <= 1.02 && !panRef.current?.moved) onClose();
+        }}
       >
         <img
           src={current.url}
           alt={current.caption}
           referrerPolicy="no-referrer"
-          onClick={(e) => {
-            e.stopPropagation();
-            setZoomed((z) => !z);
+          draggable={false}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
+            transition: dragging || pinchRef.current ? 'none' : 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
-          className={`rounded-lg transition-transform duration-200 ${
-            zoomed
-              ? 'max-w-none scale-150 cursor-zoom-out'
-              : 'max-h-[82vh] max-w-full object-contain cursor-zoom-in'
-          }`}
+          className="max-h-[80vh] max-w-full rounded-lg object-contain will-change-transform"
         />
 
         {images.length > 1 && (

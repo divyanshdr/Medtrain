@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bookmark,
+  CalendarClock,
   ChevronRight,
   Clock,
   FileArchive,
+  Flame,
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
@@ -12,12 +14,14 @@ import {
   Pencil,
   Play,
   Plus,
+  Repeat,
   Search,
   Shuffle,
   Target,
   X,
 } from 'lucide-react';
 import type { DeckMeta, QuestionProgress, StoredQuestion } from '../types';
+import { isDueForReview } from '../lib/srs';
 import { PWAInstallButton } from './IconsAndBadges';
 
 interface LibraryViewProps {
@@ -27,12 +31,16 @@ interface LibraryViewProps {
   allBankQuestions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   dailyGoal: number;
+  streak: { current: number; best: number; todayCount: number };
+  shuffleOptionsPref: boolean;
+  onToggleShuffleOptions: () => void;
   onSelectDeck: (deckId: string) => void;
   onRenameDeck: (deckId: string, name: string, subject: string) => Promise<void>;
   onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
   onStartQuickSession: (
-    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation'
+    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation' | 'due'
   ) => void;
+  onStartFlashcards: (title: string, questionIds: string[]) => void;
   onStartMultiEquation: (deckIds: string[], opts?: { imagesOnly?: boolean }) => void;
   onStartDeckImages: (deckId: string) => void;
   onOpenDeckChapter: (deckId: string, chapter: string) => void;
@@ -60,10 +68,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   allBankQuestions,
   progressMap,
   dailyGoal,
+  streak,
+  shuffleOptionsPref,
+  onToggleShuffleOptions,
   onSelectDeck,
   onRenameDeck,
   onOpenImport,
   onStartQuickSession,
+  onStartFlashcards,
   onStartMultiEquation,
   onStartDeckImages,
   onOpenDeckChapter,
@@ -141,25 +153,47 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     let flagged = 0;
     let withImages = 0;
     let todayAnswered = 0;
+    let dueCount = 0;
+    const dueIds: string[] = [];
+    const flashcardIds: string[] = [];
 
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const now = Date.now();
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const startOfDayMs = startOfDay.getTime();
 
     for (const q of questions) {
       if (q.question_images.length > 0 || q.explanation_images.length > 0) withImages++;
       const p = progressMap.get(q.id);
       if (!p) continue;
       if (p.flagged) flagged++;
+      if (isDueForReview(p, now)) {
+        dueCount++;
+        dueIds.push(q.id);
+      }
+      if (p.flagged || p.note?.trim() || (p.selectedOption && p.isCorrect === false) || p.confidence === 'again' || p.confidence === 'hard') {
+        flashcardIds.push(q.id);
+      }
       if (p.selectedOption) {
         answered++;
         if (p.isCorrect) correct++;
         else incorrect++;
-        if (p.answeredAt && p.answeredAt >= startOfDay) {
+        if (p.answeredAt && p.answeredAt >= startOfDayMs) {
           todayAnswered++;
         }
       }
     }
-    return { answered, correct, incorrect, flagged, withImages, todayAnswered };
+    return {
+      answered,
+      correct,
+      incorrect,
+      flagged,
+      withImages,
+      todayAnswered,
+      dueCount,
+      dueIds,
+      flashcardIds,
+    };
   }, [questions, progressMap]);
 
   const filteredDecks = useMemo(() => {
@@ -178,7 +212,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const accuracy = stats.answered > 0 ? Math.round((stats.correct / stats.answered) * 100) : 0;
   const completionPct =
     questions.length > 0 ? Math.round((stats.answered / questions.length) * 100) : 0;
-  const goalPct = Math.min(100, Math.round((stats.todayAnswered / Math.max(1, dailyGoal)) * 100));
+  const todaySolved = Math.max(stats.todayAnswered, streak.todayCount);
+  const goalPct = Math.min(100, Math.round((todaySolved / Math.max(1, dailyGoal)) * 100));
 
   const lastQ = activeDeck?.lastQuestionId
     ? questions.find((q) => q.id === activeDeck.lastQuestionId)
@@ -442,7 +477,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
             </div>
 
-            {/* Today's Goal Progress Bar */}
+            {/* Today's Goal & Study Streak */}
             <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#767680]/6 px-3.5 py-2.5 dark:bg-[#2C2C2E]/70">
               <Target className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
               <div className="min-w-0 flex-1">
@@ -450,8 +485,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <span className="font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
                     Today&apos;s goal
                   </span>
-                  <span className="font-semibold text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
-                    {stats.todayAnswered} / {dailyGoal}
+                  <span className="inline-flex items-center gap-2 font-semibold text-[#5C5C60] tabular-nums dark:text-[#AEAEB2]">
+                    <span>
+                      {todaySolved} / {dailyGoal}
+                    </span>
+                    {streak.current > 0 && (
+                      <span className="inline-flex items-center gap-0.5 text-[#B25E09] dark:text-[#FF9F0A]">
+                        <Flame className="h-3.5 w-3.5 fill-current" />
+                        {streak.current}d streak
+                      </span>
+                    )}
                   </span>
                 </div>
                 <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E5E5EA] dark:bg-[#3A3A3C]">
@@ -556,6 +599,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={onToggleShuffleOptions}
+                aria-pressed={shuffleOptionsPref}
+                title="Shuffle answer choices (A–E) on each question repeat"
+                className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  shuffleOptionsPref
+                    ? 'bg-[#34C759]/15 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]'
+                    : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
+                }`}
+              >
+                Shuffle A–E: {shuffleOptionsPref ? 'On' : 'Off'}
+              </button>
+              <button
+                type="button"
                 disabled={decks.reduce((acc, d) => acc + d.questionCount, 0) === 0}
                 onClick={() => onStartMultiEquation(decks.map((d) => d.id))}
                 className="min-h-[42px] rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap disabled:opacity-45 tabular-nums dark:bg-[#0A84FF]"
@@ -585,6 +641,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleShuffleOptions}
+                aria-pressed={shuffleOptionsPref}
+                title="Shuffle answer choices (A–E) on each question repeat"
+                className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  shuffleOptionsPref
+                    ? 'bg-[#34C759]/15 text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]'
+                    : 'bg-[#767680]/12 text-[#5C5C60] hover:text-[#1C1C1E] dark:bg-[#2C2C2E] dark:text-[#AEAEB2]'
+                }`}
+              >
+                Shuffle A–E: {shuffleOptionsPref ? 'On' : 'Off'}
+              </button>
               {stats.withImages > 0 && (
                 <button
                   type="button"
@@ -721,7 +790,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <h2 className="mb-3 px-1 text-lg font-semibold tracking-tight text-[#1C1C1E] dark:text-[#F5F5F7]">
           Quick Sessions
         </h2>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <QuickActionCard
+            icon={<CalendarClock className="h-5 w-5 text-[#5856D6] dark:text-[#7D7AFF]" />}
+            iconBg="bg-[#5856D6]/12 dark:bg-[#5E5CE6]/20"
+            title="Due Today"
+            meta={`${stats.dueCount.toLocaleString()} scheduled`}
+            disabled={stats.dueCount === 0}
+            onClick={() => onStartQuickSession('due')}
+          />
+          <QuickActionCard
+            icon={<Repeat className="h-5 w-5 text-[#007AFF] dark:text-[#409CFF]" />}
+            iconBg="bg-[#007AFF]/10 dark:bg-[#0A84FF]/16"
+            title="Flashcards"
+            meta={
+              stats.flashcardIds.length > 0
+                ? `${stats.flashcardIds.length.toLocaleString()} priority cards`
+                : `${questions.length.toLocaleString()} cards`
+            }
+            disabled={questions.length === 0}
+            onClick={() =>
+              onStartFlashcards(
+                stats.flashcardIds.length > 0
+                  ? `${activeDeck.name} · Focus`
+                  : activeDeck.name,
+                stats.flashcardIds.length > 0
+                  ? stats.flashcardIds
+                  : questions.slice(0, 60).map((q) => q.id)
+              )
+            }
+          />
           <QuickActionCard
             icon={<AlertCircle className="h-5 w-5 text-[#D93025] dark:text-[#FF453A]" />}
             iconBg="bg-[#FF3B30]/10 dark:bg-[#FF453A]/16"

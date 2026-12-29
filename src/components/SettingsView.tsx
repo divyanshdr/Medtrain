@@ -7,6 +7,7 @@ import {
   Layers,
   RefreshCw,
   RotateCcw,
+  Shuffle,
   Trash2,
   Upload,
   Volume2,
@@ -27,6 +28,7 @@ interface SettingsViewProps {
   fontSize: FontSizePref;
   dailyGoal: number;
   soundEnabled: boolean;
+  shuffleOptionsPref: boolean;
   buildId: string;
   buildTime: string;
   checkingUpdate: boolean;
@@ -36,6 +38,7 @@ interface SettingsViewProps {
   onChangeFontSize: (f: FontSizePref) => void;
   onChangeDailyGoal: (g: number) => void;
   onChangeSoundEnabled: (v: boolean) => void;
+  onChangeShuffleOptions: (v: boolean) => void;
   onCheckUpdate: () => Promise<'updated' | 'latest' | 'offline'>;
   onApplyUpdate: () => Promise<void>;
   onOpenImport: (mode: 'bundle' | 'attach_images' | 'merge') => void;
@@ -51,6 +54,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   fontSize,
   dailyGoal,
   soundEnabled,
+  shuffleOptionsPref,
   buildId,
   buildTime,
   checkingUpdate,
@@ -60,6 +64,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeFontSize,
   onChangeDailyGoal,
   onChangeSoundEnabled,
+  onChangeShuffleOptions,
   onCheckUpdate,
   onApplyUpdate,
   onOpenImport,
@@ -229,7 +234,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b ios-separator">
             <div className="flex min-w-0 items-center gap-2.5">
               {soundEnabled ? (
                 <Volume2 className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#409CFF]" />
@@ -257,6 +262,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span
                 className={`inline-block h-[27px] w-[27px] transform rounded-full bg-white shadow transition-transform ${
                   soundEnabled ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Shuffle
+                className={`h-4 w-4 shrink-0 ${
+                  shuffleOptionsPref ? 'text-[#007AFF] dark:text-[#409CFF]' : 'text-[#8E8E93]'
+                }`}
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#1C1C1E] dark:text-[#F5F5F7]">
+                  Shuffle choices in Equation Mode
+                </p>
+                <p className="text-xs text-[#636366] dark:text-[#AEAEB2]">
+                  Randomize A–E order each time a question repeats
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={shuffleOptionsPref}
+              onClick={() => onChangeShuffleOptions(!shuffleOptionsPref)}
+              className={`relative inline-flex h-[31px] w-[51px] shrink-0 items-center rounded-full transition-colors ${
+                shuffleOptionsPref ? 'bg-[#34C759] dark:bg-[#30D158]' : 'bg-[#767680]/30 dark:bg-[#3A3A3C]'
+              }`}
+            >
+              <span
+                className={`inline-block h-[27px] w-[27px] transform rounded-full bg-white shadow transition-transform ${
+                  shuffleOptionsPref ? 'translate-x-[22px]' : 'translate-x-[2px]'
                 }`}
               />
             </button>

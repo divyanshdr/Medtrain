@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
   Bookmark,
+  CalendarDays,
   ChevronRight,
   Clock,
   Download,
+  Flame,
   Folder,
   FolderPlus,
   Play,
+  Repeat,
   Search,
   StickyNote,
+  Target,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
@@ -24,6 +28,7 @@ import {
 } from 'recharts';
 import type { DeckMeta, ExamRecord, QuestionProgress, StoredQuestion } from '../types';
 import { exportStudySheetMarkdown } from '../lib/importer';
+import { toLocalDateKey } from '../lib/srs';
 import { BOOKMARK_FOLDER_PRESETS } from '../hooks/usePWA';
 
 interface ReviewViewProps {
@@ -31,11 +36,16 @@ interface ReviewViewProps {
   questions: StoredQuestion[];
   progressMap: Map<string, QuestionProgress>;
   examHistory: ExamRecord[];
+  dailyActivity: Record<string, number>;
+  dailyGoal: number;
+  streak: { current: number; best: number; todayCount: number };
   bookmarkFolders: string[];
   onAddBookmarkFolder: (name: string) => void;
   onDeleteBookmarkFolder: (name: string) => void;
   onSetBookmarkFolder: (question: StoredQuestion, folder: string) => Promise<void>;
   onOpenQuestionList: (title: string, questionIds: string[], deckIds?: string[]) => void;
+  onStartWeakDrill: (title: string, questionIds: string[]) => void;
+  onStartFlashcards: (title: string, questionIds: string[]) => void;
   onOpenImport: () => void;
   onToast: (message: string) => void;
 }
@@ -57,11 +67,16 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   questions,
   progressMap,
   examHistory,
+  dailyActivity,
+  dailyGoal,
+  streak,
   bookmarkFolders,
   onAddBookmarkFolder,
   onDeleteBookmarkFolder,
   onSetBookmarkFolder,
   onOpenQuestionList,
+  onStartWeakDrill,
+  onStartFlashcards,
   onOpenImport,
   onToast,
 }) => {
@@ -121,6 +136,25 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       .map((c) => ({ ...c, accuracy: Math.round((c.correct / c.answered) * 100) }))
       .sort((a, b) => a.accuracy - b.accuracy || b.answered - a.answered);
 
+    // Weak-Spot Auto-Drill detection: focus on chapters < 75% accuracy (or lowest 3)
+    const weakChapters = chapterBreakdown.filter((c) => c.accuracy < 75).slice(0, 4);
+    const targetChapters =
+      weakChapters.length > 0 ? weakChapters : chapterBreakdown.slice(0, 2);
+    const targetChapterSet = new Set(targetChapters.map((c) => c.name));
+    const weakDrillIds = questions
+      .filter((q) => {
+        const p = progressMap.get(q.id);
+        const isWeakItem =
+          (p?.selectedOption && p.isCorrect === false) ||
+          p?.confidence === 'again' ||
+          p?.confidence === 'hard';
+        if (targetChapterSet.has(q.chapter)) {
+          return !p?.selectedOption || isWeakItem || (p?.streak ?? 0) < 2;
+        }
+        return isWeakItem;
+      })
+      .map((q) => q.id);
+
     return {
       answered,
       correct,
@@ -130,6 +164,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       notedIds,
       reviewIds,
       chapterBreakdown,
+      weakChapters: targetChapters,
+      weakDrillIds,
     };
   }, [questions, progressMap]);
 
@@ -566,6 +602,23 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   <button
                     type="button"
                     onClick={() =>
+                      onStartFlashcards(
+                        effectiveSelectedFolder === '__all__'
+                          ? 'Flagged Flashcards'
+                          : effectiveSelectedFolder === '__unfiled__'
+                            ? 'Unfiled Flashcards'
+                            : `${effectiveSelectedFolder} Cards`,
+                        visibleFlaggedQuestions.map((q) => q.id)
+                      )
+                    }
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#007AFF]/12 px-3 text-xs font-semibold text-[#007AFF] hover:bg-[#007AFF]/18 whitespace-nowrap dark:bg-[#0A84FF]/18 dark:text-[#409CFF]"
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    Flashcards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
                       onOpenQuestionList(
                         effectiveSelectedFolder === '__all__'
                           ? 'Flagged Questions'
@@ -613,11 +666,24 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       ) : mode === 'noted' ? (
         <div className="space-y-3">
           {notedQuestions.length > 0 && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onStartFlashcards(
+                    'Noted Flashcards',
+                    notedQuestions.map((q) => q.id)
+                  )
+                }
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#007AFF]/12 px-3.5 text-xs font-semibold text-[#007AFF] hover:bg-[#007AFF]/18 whitespace-nowrap dark:bg-[#0A84FF]/18 dark:text-[#409CFF]"
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                Flashcards ({notedQuestions.length})
+              </button>
               <button
                 type="button"
                 onClick={() => handleExportSheet('noted')}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#767680]/10 px-3.5 text-xs font-semibold text-[#1C1C1E] hover:bg-[#767680]/16 dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#767680]/10 px-3.5 text-xs font-semibold text-[#1C1C1E] hover:bg-[#767680]/16 whitespace-nowrap dark:bg-[#2C2C2E] dark:text-[#F5F5F7]"
               >
                 <Download className="h-3.5 w-3.5" />
                 Export Notes (.md)
@@ -874,17 +940,74 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
             )}
           </section>
 
+          {/* Daily Activity Heatmap */}
+          <DailyActivityHeatmap
+            dailyActivity={dailyActivity}
+            dailyGoal={dailyGoal}
+            streak={streak}
+          />
+
+          {/* Weak-Spot Auto-Drill */}
+          {summary.weakDrillIds.length > 0 && (
+            <section className="ios-card flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
+              <div className="flex items-start gap-3 min-w-0 flex-1">
+                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FF3B30]/10 text-[#D93025] dark:bg-[#FF453A]/18 dark:text-[#FF453A]">
+                  <Target className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+                    Weak-Spot Auto-Drill
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+                    {summary.weakChapters.length > 0
+                      ? summary.weakChapters
+                          .slice(0, 3)
+                          .map((c) => `${c.name} (${c.accuracy}%)`)
+                          .join(' · ')
+                      : `${summary.weakDrillIds.length} priority questions`}{' '}
+                    · {summary.weakDrillIds.length.toLocaleString()} Qs queued
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onStartWeakDrill('Weak-Spot Auto-Drill', summary.weakDrillIds)
+                }
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#007AFF] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#0062CC] whitespace-nowrap shrink-0 dark:bg-[#0A84FF]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Drill Weakest Topics
+              </button>
+            </section>
+          )}
+
           {(summary.incorrectIds.length > 0 || summary.reviewIds.length > 0) && (
             <div className="ios-card flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
               <div>
                 <p className="text-sm font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
-                  Review missed & hard questions
+                  Review missed &amp; hard questions
                 </p>
                 <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
                   {summary.incorrectIds.length} incorrect · {summary.reviewIds.length} marked Hard/Again
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                {(summary.incorrectIds.length > 0 || summary.reviewIds.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartFlashcards(
+                        'Missed & Hard Cards',
+                        Array.from(new Set([...summary.incorrectIds, ...summary.reviewIds]))
+                      )
+                    }
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#007AFF]/12 px-3.5 text-xs font-semibold text-[#007AFF] whitespace-nowrap dark:bg-[#0A84FF]/18 dark:text-[#409CFF]"
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    Flashcards
+                  </button>
+                )}
                 {summary.incorrectIds.length > 0 && (
                   <>
                     <button
@@ -1005,6 +1128,142 @@ const TrendTooltip: React.FC<{
         )}
       </div>
     </div>
+  );
+};
+
+const DailyActivityHeatmap: React.FC<{
+  dailyActivity: Record<string, number>;
+  dailyGoal: number;
+  streak: { current: number; best: number; todayCount: number };
+}> = ({ dailyActivity, dailyGoal, streak }) => {
+  const [selectedDay, setSelectedDay] = useState<{ dateKey: string; label: string; count: number } | null>(null);
+
+  const { weeks, total84 } = useMemo(() => {
+    const today = new Date();
+    today.setHours(12, 0, 0, 0);
+    // Align end to upcoming Saturday so weeks form neat 7-day columns (Sun..Sat)
+    const totalDays = 84;
+    const end = new Date(today);
+    const start = new Date(today);
+    start.setDate(end.getDate() - (totalDays - 1));
+    // Rewind start to Sunday so rows line up Mon/Wed/Fri cleanly
+    const leadPad = start.getDay();
+    const gridStart = new Date(start);
+    gridStart.setDate(start.getDate() - leadPad);
+
+    const cols: Array<Array<{ dateKey: string; label: string; count: number; future: boolean }>> = [];
+    let cursor = new Date(gridStart);
+    let sum = 0;
+
+    while (cursor <= end || cols.length < 12) {
+      const col: Array<{ dateKey: string; label: string; count: number; future: boolean }> = [];
+      for (let d = 0; d < 7; d++) {
+        const key = toLocalDateKey(cursor.getTime());
+        const future = cursor > end;
+        const count = future ? 0 : (dailyActivity[key] ?? 0);
+        if (!future) sum += count;
+        col.push({
+          dateKey: key,
+          label: cursor.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+          count,
+          future,
+        });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      cols.push(col);
+      if (cursor > end && cols.length >= 12) break;
+    }
+
+    return { weeks: cols, total84: sum };
+  }, [dailyActivity]);
+
+  const cellColor = (count: number, future: boolean) => {
+    if (future) return 'bg-transparent';
+    if (count === 0) return 'bg-[#E5E5EA]/75 dark:bg-[#2C2C2E]';
+    if (count < Math.max(5, Math.round(dailyGoal * 0.35))) {
+      return 'bg-[#007AFF]/28 dark:bg-[#0A84FF]/32';
+    }
+    if (count < Math.max(12, Math.round(dailyGoal * 0.75))) {
+      return 'bg-[#007AFF]/58 dark:bg-[#0A84FF]/62';
+    }
+    if (count < dailyGoal) {
+      return 'bg-[#007AFF] dark:bg-[#0A84FF]';
+    }
+    return 'bg-[#1E8E3E] dark:bg-[#30D158]';
+  };
+
+  return (
+    <section className="ios-card p-4 sm:p-5 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF9500]/12 text-[#B25E09] dark:bg-[#FF9F0A]/18 dark:text-[#FF9F0A]">
+            <CalendarDays className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-[#1C1C1E] dark:text-[#F5F5F7]">
+              Daily Study Activity
+            </h2>
+            <p className="text-xs text-[#636366] tabular-nums dark:text-[#AEAEB2]">
+              {selectedDay
+                ? `${selectedDay.label}: ${selectedDay.count} ${selectedDay.count === 1 ? 'question' : 'questions'}`
+                : `${total84.toLocaleString()} solved over last 12 weeks`}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3 text-xs font-semibold tabular-nums text-[#5C5C60] dark:text-[#AEAEB2]">
+          <span className="inline-flex items-center gap-1 text-[#B25E09] dark:text-[#FF9F0A]">
+            <Flame className="h-3.5 w-3.5 fill-current" />
+            {streak.current}d current
+          </span>
+          <span>·</span>
+          <span>{streak.best}d best</span>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto no-scrollbar pb-1">
+        <div className="inline-grid grid-flow-col auto-cols-max gap-1.5 min-w-full sm:min-w-0">
+          {weeks.map((week, wIdx) => (
+            <div key={wIdx} className="grid grid-rows-7 gap-1.5">
+              {week.map((cell) => (
+                <button
+                  key={cell.dateKey}
+                  type="button"
+                  disabled={cell.future}
+                  onMouseEnter={() =>
+                    !cell.future &&
+                    setSelectedDay({ dateKey: cell.dateKey, label: cell.label, count: cell.count })
+                  }
+                  onClick={() =>
+                    !cell.future &&
+                    setSelectedDay({ dateKey: cell.dateKey, label: cell.label, count: cell.count })
+                  }
+                  aria-label={`${cell.label}: ${cell.count} solved`}
+                  className={`h-3.5 w-3.5 sm:h-4 sm:w-4 rounded-[4px] transition-transform hover:scale-110 focus:outline-none ${cellColor(
+                    cell.count,
+                    cell.future
+                  )} ${
+                    selectedDay?.dateKey === cell.dateKey ? 'ring-2 ring-[#1C1C1E] dark:ring-white' : ''
+                  }`}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-[11px] text-[#636366] dark:text-[#AEAEB2]">
+        <span>Tap any square to inspect daily count</span>
+        <div className="flex items-center gap-1">
+          <span>Less</span>
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#E5E5EA]/75 dark:bg-[#2C2C2E]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#007AFF]/30 dark:bg-[#0A84FF]/32" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#007AFF]/60 dark:bg-[#0A84FF]/62" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#007AFF] dark:bg-[#0A84FF]" />
+          <span className="h-2.5 w-2.5 rounded-[2px] bg-[#1E8E3E] dark:bg-[#30D158]" />
+          <span>Goal+</span>
+        </div>
+      </div>
+    </section>
   );
 };
 

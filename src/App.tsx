@@ -11,6 +11,7 @@ import type {
   ActiveSession,
   DeckMeta,
   ExamRecord,
+  FlashcardSession,
   ImportResult,
   QuestionProgress,
   SessionFilter,
@@ -33,16 +34,28 @@ import {
   updateDeckDetails,
 } from './lib/db';
 import {
+  buildChapterEquationQueue,
   computeConfirmReinsertOffset,
   computeWrongReinsertOffset,
   weightedShuffleIds,
 } from './lib/equation';
+import {
+  buildMergedActivityMap,
+  computeAutoScheduleFromAnswer,
+  computeNextSchedule,
+  computeStudyStreak,
+  formatIntervalLabel,
+  getDailyActivityMap,
+  isDueForReview,
+  recordDailyActivity,
+} from './lib/srs';
 import { importCompiledFiles } from './lib/importer';
 import {
   useAppUpdate,
   useBookmarkFolders,
   useDailyGoal,
   useFontSize,
+  useShuffleOptionsPref,
   useSoundPref,
   useTheme,
 } from './hooks/usePWA';
@@ -53,6 +66,7 @@ import { ChaptersView } from './components/ChaptersView';
 import { ReviewView } from './components/ReviewView';
 import { SettingsView } from './components/SettingsView';
 import { MCQPlayer } from './components/MCQPlayer';
+import { FlashcardPlayer } from './components/FlashcardPlayer';
 
 const ACTIVE_DECK_KEY = 'meddeck-active-deck-id';
 
@@ -70,6 +84,7 @@ export default function App() {
   const { fontSize, setFontSize } = useFontSize();
   const { dailyGoal, setDailyGoal } = useDailyGoal();
   const { soundEnabled, setSoundEnabled } = useSoundPref();
+  const { shuffleOptionsPref, setShuffleOptionsPref } = useShuffleOptionsPref();
   const {
     folders: bookmarkFolders,
     addFolder: addBookmarkFolder,
@@ -83,8 +98,12 @@ export default function App() {
   const [allBankQuestions, setAllBankQuestions] = useState<StoredQuestion[]>([]);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [examHistory, setExamHistory] = useState<ExamRecord[]>([]);
+  const [dailyActivity, setDailyActivity] = useState<Record<string, number>>(() =>
+    getDailyActivityMap()
+  );
   const [tab, setTab] = useState<TabKey>('library');
   const [session, setSession] = useState<ActiveSession | null>(null);
+  const [flashcardSession, setFlashcardSession] = useState<FlashcardSession | null>(null);
   const [importModal, setImportModal] = useState<{
     open: boolean;
     mode: 'bundle' | 'attach_images' | 'merge';
@@ -100,6 +119,13 @@ export default function App() {
   );
   const dragDepthRef = useRef(0);
   const equationRequeueCountsRef = useRef<Record<string, number>>({});
+
+  const mergedActivity = useMemo(
+    () => buildMergedActivityMap(dailyActivity, progressMap, examHistory),
+    [dailyActivity, progressMap, examHistory]
+  );
+
+  const studyStreak = useMemo(() => computeStudyStreak(mergedActivity), [mergedActivity]);
 
   const isInActiveExam = Boolean(session && session.mode === 'exam' && !session.submittedAt);
   const appUpdate = useAppUpdate({ suppressAutoReload: isInActiveExam });
@@ -291,7 +317,7 @@ export default function App() {
   };
 
   const handleStartQuickSession = (
-    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation'
+    kind: 'continue' | 'incorrect' | 'flagged' | 'exam' | 'images' | 'equation' | 'due'
   ) => {
     if (!activeDeck || questions.length === 0) return;
 
@@ -301,7 +327,24 @@ export default function App() {
         questions.map((q) => q.id),
         progressMap
       );
-      openSession('Equation Mode', ordered, 'equation', 0, { shuffleOptions: false });
+      openSession('Equation Mode', ordered, 'equation', 0, {
+        shuffleOptions: shuffleOptionsPref,
+      });
+      return;
+    }
+
+    if (kind === 'due') {
+      const now = Date.now();
+      const dueIds = questions.filter((q) => isDueForReview(progressMap.get(q.id), now)).map((q) => q.id);
+      if (dueIds.length === 0) {
+        showToast('No cards due today yet.');
+        return;
+      }
+      equationRequeueCountsRef.current = {};
+      const ordered = weightedShuffleIds(dueIds, progressMap);
+      openSession('Due Today · Spaced Review', ordered, 'equation', 0, {
+        shuffleOptions: shuffleOptionsPref,
+      });
       return;
     }
 
@@ -311,9 +354,17 @@ export default function App() {
         .filter((q) => q.chapter === targetChapter)
         .map((q) => q.id);
       equationRequeueCountsRef.current = {};
-      const ordered = weightedShuffleIds(chapterIds, progressMap);
-      openSession(`${targetChapter} · Equation`, ordered, 'equation', 0, {
-        shuffleOptions: false,
+      const { orderedIds, isFirstPass, skippedCorrectCount } = buildChapterEquationQueue(
+        chapterIds,
+        progressMap
+      );
+      if (isFirstPass && skippedCorrectCount > 0) {
+        showToast(
+          `${orderedIds.length} left/missed in ${targetChapter} (${skippedCorrectCount} completed Qs held until 100%)`
+        );
+      }
+      openSession(`${targetChapter} · Equation`, orderedIds, 'equation', 0, {
+        shuffleOptions: shuffleOptionsPref,
       });
       return;
     }
@@ -331,7 +382,9 @@ export default function App() {
       }
       equationRequeueCountsRef.current = {};
       const ordered = weightedShuffleIds(ids, progressMap);
-      openSession('Incorrect · Equation', ordered, 'equation', 0, { shuffleOptions: false });
+      openSession('Incorrect · Equation', ordered, 'equation', 0, {
+        shuffleOptions: shuffleOptionsPref,
+      });
       return;
     }
 
@@ -353,7 +406,9 @@ export default function App() {
       }
       equationRequeueCountsRef.current = {};
       const ordered = weightedShuffleIds(ids, progressMap);
-      openSession('Image Cases · Equation', ordered, 'equation', 0, { shuffleOptions: false });
+      openSession('Image Cases · Equation', ordered, 'equation', 0, {
+        shuffleOptions: shuffleOptionsPref,
+      });
       return;
     }
 
@@ -361,6 +416,32 @@ export default function App() {
       const pool = shuffleArray(questions.map((q) => q.id)).slice(0, 25);
       openSession('Timed Exam', pool, 'exam', 0, { timeLimitSeconds: pool.length * 60 });
     }
+  };
+
+  const handleStartFlashcards = (title: string, questionIds: string[]) => {
+    if (questionIds.length === 0) {
+      showToast('No cards match that filter yet.');
+      return;
+    }
+    setFlashcardSession({
+      id: `fc-${Date.now()}`,
+      title,
+      questionIds,
+      currentIndex: 0,
+      deckId: activeDeck?.id,
+    });
+  };
+
+  const handleStartWeakDrill = (title: string, questionIds: string[]) => {
+    if (questionIds.length === 0) {
+      showToast('No weak topics detected yet — keep practicing!');
+      return;
+    }
+    equationRequeueCountsRef.current = {};
+    const ordered = weightedShuffleIds(questionIds, progressMap);
+    openSession(title, ordered, 'equation', 0, {
+      shuffleOptions: shuffleOptionsPref,
+    });
   };
 
   const handleStartMultiEquation = async (
@@ -417,7 +498,7 @@ export default function App() {
         ordered,
         'equation',
         0,
-        { shuffleOptions: false }
+        { shuffleOptions: shuffleOptionsPref }
       );
       return;
     }
@@ -485,6 +566,7 @@ export default function App() {
       startedAt: Date.now(),
       examAnswers: {},
       examFlags: {},
+      shuffleOptions: shuffleOptionsPref,
       isMultiDeck: true,
       multiDeckIds: validIds,
       multiDeckNames: names,
@@ -527,7 +609,7 @@ export default function App() {
       ordered,
       'equation',
       0,
-      { shuffleOptions: false }
+      { shuffleOptions: shuffleOptionsPref }
     );
   };
 
@@ -535,8 +617,18 @@ export default function App() {
     const ids = questions.filter((q) => q.chapter === chapter).map((q) => q.id);
     if (ids.length === 0) return;
     equationRequeueCountsRef.current = {};
-    const ordered = weightedShuffleIds(ids, progressMap);
-    openSession(`${chapter} · Equation`, ordered, 'equation', 0, { shuffleOptions: false });
+    const { orderedIds, isFirstPass, skippedCorrectCount } = buildChapterEquationQueue(
+      ids,
+      progressMap
+    );
+    if (isFirstPass && skippedCorrectCount > 0) {
+      showToast(
+        `${orderedIds.length} remaining/missed Qs (${skippedCorrectCount} completed held until 100%)`
+      );
+    }
+    openSession(`${chapter} · Equation`, orderedIds, 'equation', 0, {
+      shuffleOptions: shuffleOptionsPref,
+    });
   };
 
   const handleStartChapterImages = (chapter: string) => {
@@ -552,8 +644,10 @@ export default function App() {
       return;
     }
     equationRequeueCountsRef.current = {};
-    const ordered = weightedShuffleIds(ids, progressMap);
-    openSession(`${chapter} · Images`, ordered, 'equation', 0, { shuffleOptions: false });
+    const { orderedIds } = buildChapterEquationQueue(ids, progressMap);
+    openSession(`${chapter} · Images`, orderedIds, 'equation', 0, {
+      shuffleOptions: shuffleOptionsPref,
+    });
   };
 
   const handleOpenDeckChapter = async (deckId: string, chapter: string) => {
@@ -578,8 +672,15 @@ export default function App() {
     const ids = qs.filter((q) => q.chapter === chapter).map((q) => q.id);
     if (ids.length === 0) return;
     equationRequeueCountsRef.current = {};
-    const ordered = weightedShuffleIds(ids, prog);
-    openSession(`${chapter} · Equation`, ordered, 'equation', 0, { shuffleOptions: false });
+    const { orderedIds, isFirstPass, skippedCorrectCount } = buildChapterEquationQueue(ids, prog);
+    if (isFirstPass && skippedCorrectCount > 0) {
+      showToast(
+        `${orderedIds.length} remaining/missed Qs (${skippedCorrectCount} completed held until 100%)`
+      );
+    }
+    openSession(`${chapter} · Equation`, orderedIds, 'equation', 0, {
+      shuffleOptions: shuffleOptionsPref,
+    });
   };
 
   const handleOpenBankQuestion = async (deckId: string, questionId: string) => {
@@ -631,9 +732,17 @@ export default function App() {
       .map((q) => q.id);
     if (ids.length === 0) return;
     equationRequeueCountsRef.current = {};
-    const ordered = weightedShuffleIds(ids, progressMap);
-    openSession(`${chapter} › ${subsection} · Equation`, ordered, 'equation', 0, {
-      shuffleOptions: false,
+    const { orderedIds, isFirstPass, skippedCorrectCount } = buildChapterEquationQueue(
+      ids,
+      progressMap
+    );
+    if (isFirstPass && skippedCorrectCount > 0) {
+      showToast(
+        `${orderedIds.length} remaining/missed Qs (${skippedCorrectCount} completed held until 100%)`
+      );
+    }
+    openSession(`${chapter} › ${subsection} · Equation`, orderedIds, 'equation', 0, {
+      shuffleOptions: shuffleOptionsPref,
     });
   };
 
@@ -772,6 +881,9 @@ export default function App() {
       wrongCount: prev?.wrongCount ?? 0,
       rightCount: prev?.rightCount ?? 0,
       confidence: prev?.confidence,
+      nextReviewAt: prev?.nextReviewAt,
+      intervalDays: prev?.intervalDays,
+      easeFactor: prev?.easeFactor,
       flagged: prev?.flagged ?? false,
       bookmarkFolder: prev?.bookmarkFolder,
       note: prev?.note ?? '',
@@ -805,6 +917,8 @@ export default function App() {
       prev?.wrongCount ?? (prev?.selectedOption && prev.isCorrect === false ? 1 : 0);
     const prevRight =
       prev?.rightCount ?? (prev?.selectedOption && prev.isCorrect === true ? 1 : 0);
+    const srs = computeAutoScheduleFromAnswer(prev, isCorrect);
+    setDailyActivity(recordDailyActivity(1));
     setSession((s) =>
       s
         ? { ...s, studyAnswers: { ...(s.studyAnswers ?? {}), [question.key]: option } }
@@ -819,6 +933,7 @@ export default function App() {
         streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
         wrongCount: isCorrect ? prevWrong : prevWrong + 1,
         rightCount: isCorrect ? prevRight + 1 : prevRight,
+        ...srs,
         answeredAt: Date.now(),
       },
       question.deckId
@@ -877,7 +992,30 @@ export default function App() {
     question: StoredQuestion,
     confidence: 'again' | 'hard' | 'good'
   ) => {
-    await upsertProgress(question.id, { confidence }, question.deckId);
+    const prev = session?.isMultiDeck
+      ? multiDeckProgressByKey.get(question.key)
+      : progressMap.get(question.id);
+    const srs = computeNextSchedule(prev, confidence);
+    await upsertProgress(question.id, { confidence, ...srs }, question.deckId);
+    showToast(`Next review in ${formatIntervalLabel(srs.intervalDays)}.`);
+  };
+
+  const handleRateFlashcard = async (
+    question: StoredQuestion,
+    rating: 'again' | 'hard' | 'good'
+  ) => {
+    const prev = progressMap.get(question.id);
+    const srs = computeNextSchedule(prev, rating);
+    setDailyActivity(recordDailyActivity(1));
+    await upsertProgress(
+      question.id,
+      {
+        confidence: rating,
+        ...srs,
+        answeredAt: Date.now(),
+      },
+      question.deckId
+    );
   };
 
   const handleToggleFlag = async (question: StoredQuestion) => {
@@ -952,6 +1090,7 @@ export default function App() {
         prev?.wrongCount ?? (prev?.selectedOption && prev.isCorrect === false ? 1 : 0);
       const prevRight =
         prev?.rightCount ?? (prev?.selectedOption && prev.isCorrect === true ? 1 : 0);
+      const srs = computeAutoScheduleFromAnswer(prev, isCorrect);
       await upsertProgress(qId, {
         selectedOption: opt,
         isCorrect,
@@ -959,8 +1098,12 @@ export default function App() {
         streak: isCorrect ? (prev?.streak ?? 0) + 1 : 0,
         wrongCount: isCorrect ? prevWrong : prevWrong + 1,
         rightCount: isCorrect ? prevRight + 1 : prevRight,
+        ...srs,
         answeredAt: Date.now(),
       });
+    }
+    if (answerEntries.length > 0) {
+      setDailyActivity(recordDailyActivity(answerEntries.length));
     }
 
     const record: ExamRecord = {
@@ -1066,6 +1209,52 @@ export default function App() {
       <div className="relative flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
         <div className="ios-ambient-bg" aria-hidden="true" />
         <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#007AFF] border-t-transparent dark:border-[#0A84FF]" />
+      </div>
+    );
+  }
+
+  // Full-screen Flashcard Flip Mode
+  if (flashcardSession && activeDeck) {
+    return (
+      <div className="relative min-h-[100dvh]">
+        <div className="ios-ambient-bg" aria-hidden="true" />
+        <OfflineBanner />
+        <FlashcardPlayer
+          deckId={activeDeck.id}
+          session={flashcardSession}
+          questionsById={questionsById}
+          progressMap={progressMap}
+          fontSize={fontSize}
+          soundEnabled={soundEnabled}
+          imageVersion={imageVersion}
+          onExit={() => setFlashcardSession(null)}
+          onToggleSound={() => setSoundEnabled(!soundEnabled)}
+          onChangeIndex={(idx) =>
+            setFlashcardSession((s) => (s ? { ...s, currentIndex: idx } : null))
+          }
+          onShuffleCards={() => {
+            setFlashcardSession((s) =>
+              s ? { ...s, questionIds: shuffleArray(s.questionIds), currentIndex: 0 } : null
+            );
+            showToast('Flashcards shuffled.');
+          }}
+          onRateCard={handleRateFlashcard}
+          onToggleFlag={handleToggleFlag}
+          onAttachImages={() => setImportModal({ open: true, mode: 'attach_images' })}
+        />
+        <ImportModal
+          isOpen={importModal.open}
+          mode={importModal.mode}
+          targetDeck={activeDeck}
+          onClose={() => setImportModal((m) => ({ ...m, open: false }))}
+          onSuccess={handleImportSuccess}
+        />
+        <UpdateBanner
+          visible={appUpdate.updateAvailable}
+          onUpdate={appUpdate.applyUpdate}
+          onDismiss={appUpdate.dismissUpdate}
+        />
+        {toast && <Toast message={toast} elevated />}
       </div>
     );
   }
@@ -1200,10 +1389,14 @@ export default function App() {
             allBankQuestions={allBankQuestions}
             progressMap={progressMap}
             dailyGoal={dailyGoal}
+            streak={studyStreak}
+            shuffleOptionsPref={shuffleOptionsPref}
+            onToggleShuffleOptions={() => setShuffleOptionsPref(!shuffleOptionsPref)}
             onSelectDeck={handleSelectDeck}
             onRenameDeck={handleRenameDeck}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}
             onStartQuickSession={handleStartQuickSession}
+            onStartFlashcards={handleStartFlashcards}
             onStartMultiEquation={(ids, opts) =>
               handleStartMultiEquation(ids, undefined, undefined, opts)
             }
@@ -1237,6 +1430,9 @@ export default function App() {
             questions={questions}
             progressMap={progressMap}
             examHistory={examHistory}
+            dailyActivity={mergedActivity}
+            dailyGoal={dailyGoal}
+            streak={studyStreak}
             bookmarkFolders={bookmarkFolders}
             onAddBookmarkFolder={addBookmarkFolder}
             onDeleteBookmarkFolder={handleDeleteBookmarkFolder}
@@ -1248,6 +1444,8 @@ export default function App() {
                 openSession(title, ids, 'study');
               }
             }}
+            onStartWeakDrill={handleStartWeakDrill}
+            onStartFlashcards={handleStartFlashcards}
             onOpenImport={() => setImportModal({ open: true, mode: 'bundle' })}
             onToast={showToast}
           />
@@ -1259,6 +1457,7 @@ export default function App() {
             fontSize={fontSize}
             dailyGoal={dailyGoal}
             soundEnabled={soundEnabled}
+            shuffleOptionsPref={shuffleOptionsPref}
             buildId={appUpdate.buildId}
             buildTime={appUpdate.buildTime}
             checkingUpdate={appUpdate.checking}
@@ -1268,6 +1467,7 @@ export default function App() {
             onChangeFontSize={setFontSize}
             onChangeDailyGoal={setDailyGoal}
             onChangeSoundEnabled={setSoundEnabled}
+            onChangeShuffleOptions={setShuffleOptionsPref}
             onCheckUpdate={() => appUpdate.checkForUpdate(true)}
             onApplyUpdate={appUpdate.applyUpdate}
             onOpenImport={(mode) => setImportModal({ open: true, mode })}

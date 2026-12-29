@@ -66,11 +66,22 @@ export interface QuestionProgress {
   wrongCount?: number;
   rightCount?: number;
   confidence?: 'again' | 'hard' | 'good';
+  nextReviewAt?: number;
+  intervalDays?: number;
+  easeFactor?: number;
   flagged: boolean;
   bookmarkFolder?: string;
   note: string;
   answeredAt?: number;
   updatedAt: number;
+}
+
+export interface FlashcardSession {
+  id: string;
+  title: string;
+  questionIds: string[];
+  currentIndex: number;
+  deckId?: string;
 }
 
 export interface ExamRecord {

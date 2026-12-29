@@ -105,6 +105,49 @@ export function weightedShuffleIds(
 }
 
 /**
+ * Chapter / subsection queue rule:
+ * - While the section is NOT yet 100% attempted (at least one unanswered question),
+ *   skip already-correct questions so the user finishes unseen + incorrect items first.
+ * - Once every question in the section has been attempted (100% complete),
+ *   switch to full random Equation Mode across the entire section with missed
+ *   questions returning more often.
+ */
+export function buildChapterEquationQueue(
+  questionIds: string[],
+  progressMap: Map<string, QuestionProgress>
+): { orderedIds: string[]; isFirstPass: boolean; skippedCorrectCount: number } {
+  const unseenOrIncorrect: string[] = [];
+  let hasUnanswered = false;
+  let skippedCorrectCount = 0;
+
+  for (const id of questionIds) {
+    const p = progressMap.get(id);
+    if (!p?.selectedOption) {
+      hasUnanswered = true;
+      unseenOrIncorrect.push(id);
+    } else if (p.isCorrect === false) {
+      unseenOrIncorrect.push(id);
+    } else {
+      skippedCorrectCount++;
+    }
+  }
+
+  if (hasUnanswered && unseenOrIncorrect.length > 0) {
+    return {
+      orderedIds: weightedShuffleIds(unseenOrIncorrect, progressMap),
+      isFirstPass: true,
+      skippedCorrectCount,
+    };
+  }
+
+  return {
+    orderedIds: weightedShuffleIds(questionIds, progressMap),
+    isFirstPass: false,
+    skippedCorrectCount: 0,
+  };
+}
+
+/**
  * Random gap for re-inserting a wrong question back into the upcoming queue.
  * Higher wrong counts return sooner (still randomized so it never feels rigid).
  */
