@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { getDeckProgress, getDeckQuestions } from '../lib/db';
+import { isDueForReview } from '../lib/srs';
 import type { DeckMeta } from '../types';
 
 const QUICK_SIZE = 20;
-const isPyq = (chapter: string) => /\bPYQ$/i.test(chapter.trim());
+const isPyq = (chapter: string) => /\bPYQs?(?![a-z])/i.test(chapter.trim());
 
 interface Props {
   decks: DeckMeta[];
@@ -30,10 +31,10 @@ export const PyqSection: React.FC<Props> = ({ decks, onStart, onImportSeparate }
       const [all, progress] = await Promise.all([getDeckQuestions(deck.id), getDeckProgress(deck.id)]);
       let pool = pyqOnly ? all.filter((q) => isPyq(q.chapter)) : all;
       if (quick) {
-        // Unseen first, then wrong, then already correct
+        // Unseen first, then due, then wrong, then the rest
         const rank = (id: string) => {
           const p = progress.get(id);
-          return !p?.selectedOption ? 0 : p.isCorrect === false ? 1 : 2;
+          return !p?.selectedOption ? 0 : isDueForReview(p) ? 1 : p.isCorrect === false ? 2 : 3;
         };
         pool = shuffle(pool).sort((a, b) => rank(a.id) - rank(b.id)).slice(0, QUICK_SIZE);
       }

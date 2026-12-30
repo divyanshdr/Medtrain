@@ -71,6 +71,8 @@ import { OfflineBanner, UpdateBanner } from './components/IconsAndBadges';
 import { BrandLogo } from './components/MedicalBrand';
 import { HeroOnboarding, type HeroSectionKey } from './components/HeroOnboarding';
 import { ImportModal } from './components/ImportModal';
+import { StudyTools } from './components/StudyTools';
+import { clearSaved, loadSession, saveSession, write } from './lib/extras';
 import { PyqSection } from './components/PyqSection';
 import { LibraryView } from './components/LibraryView';
 import { ChaptersView } from './components/ChaptersView';
@@ -495,7 +497,7 @@ export default function App() {
     targetDeckIds: string[],
     preselectedIds?: string[],
     customTitle?: string,
-    opts?: { imagesOnly?: boolean; presetOverride?: EquationPresetId }
+    opts?: { imagesOnly?: boolean; presetOverride?: EquationPresetId; mockSeconds?: number }
   ) => {
     const validIds = targetDeckIds.filter((id) => decks.some((d) => d.id === id));
     if (validIds.length === 0) return;
@@ -609,7 +611,8 @@ export default function App() {
     setSession({
       id: `sess-multi-${Date.now()}`,
       title,
-      mode: 'equation',
+      mode: opts?.mockSeconds ? 'exam' : 'equation',
+      timeLimitSeconds: opts?.mockSeconds,
       questionIds: ordered,
       currentIndex: 0,
       startedAt: Date.now(),
@@ -1291,6 +1294,50 @@ export default function App() {
     }
   };
 
+  const [saved, setSaved] = useState(loadSession);
+  useEffect(() => {
+    if (!session) return setSaved(loadSession());
+    const save = () => saveSession({ ...session, deckId: activeDeckId } as ActiveSession);
+    save();
+    document.addEventListener('visibilitychange', save);
+    if (session.submittedAt && session.title.startsWith('FMGE Mock')) {
+      const out: Record<string, [number, number]> = {};
+      for (const key of session.questionIds) {
+        const q = multiDeckQuestionsByKey.get(key);
+        if (!q) continue;
+        const d = decks.find((x) => x.id === q.deckId);
+        const sub = inferCanonicalSubject(d?.chapterSubjects?.[q.chapter] ?? d?.subject, q.chapter, d?.name) ?? 'Other';
+        const row = (out[sub] ??= [0, 0]);
+        row[1]++;
+        if (session.examAnswers[key] === q.correct_answer) row[0]++;
+      }
+      write('meddeck-mock-result', out);
+    }
+    return () => document.removeEventListener('visibilitychange', save);
+  }, [session]);
+
+  const resume = async () => {
+    if (!saved) return;
+    if (saved.isMultiDeck) {
+      const qs = new Map<string, StoredQuestion>();
+      const ps = new Map<string, QuestionProgress>();
+      for (const id of saved.multiDeckIds ?? []) {
+        const prog = await getDeckProgress(id);
+        for (const q of await getDeckQuestions(id)) {
+          qs.set(q.key, q);
+          const p = prog.get(q.id);
+          if (p) ps.set(q.key, p);
+        }
+      }
+      setMultiDeckQuestionsByKey(qs);
+      setMultiDeckProgressByKey(ps);
+    } else {
+      const id = (saved as { deckId?: string }).deckId;
+      if (id && id !== activeDeckId) await refreshDecks(id);
+    }
+    setSession({ ...saved, startedAt: loadSession()?.startedAt ?? saved.startedAt });
+  };
+
   if (booting) {
     return (
       <div className="relative flex min-h-[100dvh] items-center justify-center bg-[var(--bg-canvas)]">
@@ -1565,6 +1612,17 @@ export default function App() {
           />
         )}
         {tab === 'library' && (
+          <>
+          {saved && (
+            <div className="mx-auto flex max-w-6xl gap-2 px-4 pt-4 sm:px-6">
+              <button type="button" onClick={resume} className="min-h-[44px] flex-1 truncate rounded-xl bg-[#007AFF] px-3 text-sm font-semibold text-white">Resume: {saved.title}</button>
+              <button type="button" onClick={() => { clearSaved(); setSaved(null); }} className="px-3 text-sm text-[#8E8E93]">Discard</button>
+            </div>
+          )}
+          <StudyTools
+            decks={decks}
+            onMock={(ids, keys, title) => handleStartMultiEquation(ids, keys, title, { mockSeconds: keys.length * 60 })}
+          />
           <PyqSection
             decks={decks}
             onStart={(deckId, keys, title) => handleStartMultiEquation([deckId], keys, title)}
@@ -1573,6 +1631,7 @@ export default function App() {
               setImportModal({ open: true, mode: 'bundle' });
             }}
           />
+          </>
         )}
         {tab === 'library' && (
           <LibraryView

@@ -327,6 +327,8 @@ function paperQuestionCounts(exam: ExamTargetConfig): Record<CanonicalSubject, n
   return out;
 }
 
+export const fmgeCounts = () => paperQuestionCounts(EXAM_TARGETS.FMGE);
+
 /** Accuracy expected from guessing on four options. */
 const GUESS_RATE = 0.25;
 

@@ -406,6 +406,9 @@ export const BOOKMARK_FOLDER_PRESETS = [
   'Exam Trap',
   'Weak Concepts',
   'Images to Memorize',
+  'Mistake: didn’t know',
+  'Mistake: confused two',
+  'Mistake: misread',
 ];
 
 export function useBookmarkFolders() {
