@@ -53,6 +53,7 @@ export interface DeckMeta {
   lastQuestionId?: string;
   lastChapter?: string;
   lastImportSummary?: ImportDiagnostics;
+  separate?: boolean; // imported apart from the master bank
 }
 
 export interface QuestionProgress {

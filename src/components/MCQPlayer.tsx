@@ -39,6 +39,7 @@ import {
   playWrongSound,
 } from '../lib/sound';
 import { ImageGallery } from './ImageGallery';
+import { QuestionTools } from './QuestionTools';
 import { BOOKMARK_FOLDER_PRESETS } from '../hooks/usePWA';
 
 interface SessionFinishSummary {
@@ -172,6 +173,7 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const [folderDraft, setFolderDraft] = useState('');
   const [folderSaving, setFolderSaving] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [textSize, setTextSize] = useState(fontSize);
   const [forceShowExplanation, setForceShowExplanation] = useState(false);
   const [eliminatedMap, setEliminatedMap] = useState<Record<string, string[]>>({});
   const [autoSubmitted, setAutoSubmitted] = useState(false);
@@ -565,16 +567,16 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   }
 
   const stemClass =
-    fontSize === 'large'
+    textSize === 'large'
       ? 'text-[19px] leading-[1.65]'
-      : fontSize === 'compact'
+      : textSize === 'compact'
         ? 'text-[15px] leading-[1.55]'
         : 'text-[16.5px] leading-[1.62]';
 
   const optTextClass =
-    fontSize === 'large'
+    textSize === 'large'
       ? 'text-[16.5px] leading-snug'
-      : fontSize === 'compact'
+      : textSize === 'compact'
         ? 'text-[14px] leading-snug'
         : 'text-[15px] leading-snug';
 
@@ -967,6 +969,15 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                   </div>
                 </div>
               )}
+
+              <QuestionTools
+                key={`${qId}-${session.currentIndex}`}
+                question={question}
+                answered={Boolean(selectedOption)}
+                onCycleTextSize={() =>
+                  setTextSize((v) => (v === 'compact' ? 'default' : v === 'default' ? 'large' : 'compact'))
+                }
+              />
 
               <RichStem
                 className={`mt-3.5 font-normal text-[#1C1C1E] wrap-anywhere dark:text-[#F5F5F7] ${stemClass}`}

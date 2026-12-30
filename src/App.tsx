@@ -71,6 +71,7 @@ import { OfflineBanner, UpdateBanner } from './components/IconsAndBadges';
 import { BrandLogo } from './components/MedicalBrand';
 import { HeroOnboarding, type HeroSectionKey } from './components/HeroOnboarding';
 import { ImportModal } from './components/ImportModal';
+import { PyqSection } from './components/PyqSection';
 import { LibraryView } from './components/LibraryView';
 import { ChaptersView } from './components/ChaptersView';
 import { ReviewView } from './components/ReviewView';
@@ -128,6 +129,7 @@ export default function App() {
     open: boolean;
     mode: 'bundle' | 'attach_images' | 'merge';
   }>({ open: false, mode: 'bundle' });
+  const [separateImport, setSeparateImport] = useState(false);
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -296,6 +298,12 @@ export default function App() {
   };
 
   const handleImportSuccess = async (result: ImportResult) => {
+    if (separateImport) {
+      // A bundle can create several banks, so tag every bank that is new
+      const known = new Set(decks.map((d) => d.id));
+      const added = (await listDecks()).filter((d) => !known.has(d.id));
+      await Promise.all(added.map((d) => saveDeckMeta({ ...d, separate: true })));
+    }
     await refreshDecks(result.deck.id);
     setImageVersion((v) => v + 1);
     const { loadedCount, totalFound } = result.diagnostics;
@@ -1557,6 +1565,16 @@ export default function App() {
           />
         )}
         {tab === 'library' && (
+          <PyqSection
+            decks={decks}
+            onStart={(deckId, keys, title) => handleStartMultiEquation([deckId], keys, title)}
+            onImportSeparate={() => {
+              setSeparateImport(true);
+              setImportModal({ open: true, mode: 'bundle' });
+            }}
+          />
+        )}
+        {tab === 'library' && (
           <LibraryView
             decks={decks}
             activeDeck={activeDeck}
@@ -1720,8 +1738,11 @@ export default function App() {
       <ImportModal
         isOpen={importModal.open}
         mode={importModal.mode}
-        targetDeck={activeDeck}
-        onClose={() => setImportModal((m) => ({ ...m, open: false }))}
+        targetDeck={separateImport ? null : activeDeck}
+        onClose={() => {
+          setSeparateImport(false);
+          setImportModal((m) => ({ ...m, open: false }));
+        }}
         onSuccess={handleImportSuccess}
       />
 
