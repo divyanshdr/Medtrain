@@ -24,6 +24,7 @@ import type {
   TabKey,
 } from './types';
 import {
+  bankOf,
   bulkUpdateQuestionSubsections,
   clearDeckProgress,
   deleteDeck,
@@ -56,7 +57,6 @@ import {
   isDueForReview,
   recordDailyActivity,
 } from './lib/srs';
-import { importCompiledFiles } from './lib/importer';
 import {
   useAppUpdate,
   useBookmarkFolders,
@@ -110,7 +110,22 @@ export default function App() {
     section: HeroSectionKey;
     seed: number;
   }>({ section: 'overview', seed: 0 });
-  const [decks, setDecks] = useState<DeckMeta[]>([]);
+  const [allDecks, setDecks] = useState<DeckMeta[]>([]);
+  const [activeBank, setActiveBank] = useState(() => {
+    try {
+      return localStorage.getItem('meddeck-active-set') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const bankRef = useRef(activeBank);
+  const [droppedFiles, setDroppedFiles] = useState<File[] | null>(null);
+  // Everything in the app sees only the subjects of the selected set
+  const decks = useMemo(() => allDecks.filter((d) => bankOf(d) === activeBank), [allDecks, activeBank]);
+  const banks = useMemo(
+    () => Array.from(new Set(allDecks.map(bankOf))).sort((a, b) => a.localeCompare(b)),
+    [allDecks]
+  );
   const [activeDeckId, setActiveDeckId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<StoredQuestion[]>([]);
   const [allBankQuestions, setAllBankQuestions] = useState<StoredQuestion[]>([]);
@@ -131,7 +146,6 @@ export default function App() {
     open: boolean;
     mode: 'bundle' | 'attach_images' | 'merge';
   }>({ open: false, mode: 'bundle' });
-  const [separateImport, setSeparateImport] = useState(false);
   const [imageVersion, setImageVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -198,10 +212,20 @@ export default function App() {
     async (preferredId?: string | null) => {
       const all = await listDecks();
       setDecks(all);
-      const nextId =
-        preferredId && all.some((d) => d.id === preferredId)
-          ? preferredId
-          : all[0]?.id ?? null;
+      const preferred = all.find((d) => d.id === preferredId);
+      const bank = preferred
+        ? bankOf(preferred)
+        : all.some((d) => bankOf(d) === bankRef.current)
+          ? bankRef.current
+          : all[0] ? bankOf(all[0]) : '';
+      bankRef.current = bank;
+      setActiveBank(bank);
+      try {
+        localStorage.setItem('meddeck-active-set', bank);
+      } catch {
+        // ignore
+      }
+      const nextId = preferred?.id ?? all.find((d) => bankOf(d) === bank)?.id ?? null;
       setActiveDeckId(nextId);
       if (nextId) {
         try {
@@ -288,6 +312,12 @@ export default function App() {
     await loadDeckData(deckId);
   };
 
+  const handleSwitchBank = async (bank: string) => {
+    bankRef.current = bank;
+    setSession(null);
+    await refreshDecks(null);
+  };
+
   const handleRenameDeck = async (deckId: string, name: string, subject: string) => {
     const updated = await updateDeckDetails(deckId, {
       name,
@@ -300,12 +330,7 @@ export default function App() {
   };
 
   const handleImportSuccess = async (result: ImportResult) => {
-    if (separateImport) {
-      // A bundle can create several banks, so tag every bank that is new
-      const known = new Set(decks.map((d) => d.id));
-      const added = (await listDecks()).filter((d) => !known.has(d.id));
-      await Promise.all(added.map((d) => saveDeckMeta({ ...d, separate: true })));
-    }
+    setDroppedFiles(null);
     await refreshDecks(result.deck.id);
     setImageVersion((v) => v + 1);
     const { loadedCount, totalFound } = result.diagnostics;
@@ -1286,12 +1311,8 @@ export default function App() {
     setIsDraggingOver(false);
     if (importModal.open) return;
     if (!e.dataTransfer.files?.length) return;
-    try {
-      const result = await importCompiledFiles(e.dataTransfer.files);
-      await handleImportSuccess(result);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to import dropped files.');
-    }
+    setDroppedFiles(Array.from(e.dataTransfer.files));
+    setImportModal({ open: true, mode: 'bundle' });
   };
 
   const [saved, setSaved] = useState(loadSession);
@@ -1331,6 +1352,7 @@ export default function App() {
       }
       setMultiDeckQuestionsByKey(qs);
       setMultiDeckProgressByKey(ps);
+      if (saved.multiDeckIds?.[0]) await refreshDecks(saved.multiDeckIds[0]);
     } else {
       const id = (saved as { deckId?: string }).deckId;
       if (id && id !== activeDeckId) await refreshDecks(id);
@@ -1417,6 +1439,9 @@ export default function App() {
           isOpen={importModal.open}
           mode={importModal.mode}
           targetDeck={activeDeck}
+          banks={banks}
+          activeBank={activeBank}
+          droppedFiles={droppedFiles}
           onClose={() => setImportModal((m) => ({ ...m, open: false }))}
           onSuccess={handleImportSuccess}
         />
@@ -1473,6 +1498,9 @@ export default function App() {
           isOpen={importModal.open}
           mode={importModal.mode}
           targetDeck={activeDeck}
+          banks={banks}
+          activeBank={activeBank}
+          droppedFiles={droppedFiles}
           onClose={() => setImportModal((m) => ({ ...m, open: false }))}
           onSuccess={handleImportSuccess}
         />
@@ -1573,6 +1601,23 @@ export default function App() {
 
       {/* Main Content */}
       <main className="relative z-10 flex-1 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-10">
+        {tab !== 'home' && banks.length > 0 && (
+          <div className="mx-auto flex max-w-6xl gap-2 overflow-x-auto px-4 pt-4 sm:px-6" role="group" aria-label="Question sets">
+            {banks.map((b) => (
+              <button
+                key={b}
+                type="button"
+                aria-pressed={b === activeBank}
+                onClick={() => b !== activeBank && handleSwitchBank(b)}
+                className={`min-h-[40px] shrink-0 rounded-full px-4 text-sm font-semibold ${
+                  b === activeBank ? 'bg-[#007AFF] text-white' : 'bg-[#767680]/15 text-[#1C1C1E] dark:text-[#F5F5F7]'
+                }`}
+              >
+                {b}
+              </button>
+            ))}
+          </div>
+        )}
         {tab === 'home' && (
           <HeroOnboarding
             key={`${heroSectionState.section}-${heroSectionState.seed}`}
@@ -1626,10 +1671,7 @@ export default function App() {
           <PyqSection
             decks={decks}
             onStart={(deckId, keys, title) => handleStartMultiEquation([deckId], keys, title)}
-            onImportSeparate={() => {
-              setSeparateImport(true);
-              setImportModal({ open: true, mode: 'bundle' });
-            }}
+            onImport={() => setImportModal({ open: true, mode: 'bundle' })}
           />
           </>
         )}
@@ -1797,9 +1839,12 @@ export default function App() {
       <ImportModal
         isOpen={importModal.open}
         mode={importModal.mode}
-        targetDeck={separateImport ? null : activeDeck}
+        targetDeck={activeDeck}
+          banks={banks}
+          activeBank={activeBank}
+          droppedFiles={droppedFiles}
         onClose={() => {
-          setSeparateImport(false);
+          setDroppedFiles(null);
           setImportModal((m) => ({ ...m, open: false }));
         }}
         onSuccess={handleImportSuccess}

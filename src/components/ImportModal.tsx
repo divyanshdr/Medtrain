@@ -5,7 +5,6 @@ import {
   FileArchive,
   FolderOpen,
   ImagePlus,
-  Layers,
   Upload,
   X,
 } from 'lucide-react';
@@ -16,6 +15,9 @@ interface ImportModalProps {
   isOpen: boolean;
   mode: 'bundle' | 'attach_images' | 'merge';
   targetDeck?: DeckMeta | null;
+  banks: string[];
+  activeBank: string;
+  droppedFiles?: File[] | null;
   onClose: () => void;
   onSuccess: (result: ImportResult) => void;
 }
@@ -24,6 +26,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   isOpen,
   mode,
   targetDeck,
+  banks,
+  activeBank,
+  droppedFiles,
   onClose,
   onSuccess,
 }) => {
@@ -31,17 +36,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ImportResult | null>(null);
-  const [destination, setDestination] = useState<'new' | 'merge'>(
-    mode === 'merge' ? 'merge' : 'new'
-  );
-
+  // '' means "create a new set", otherwise the name of an existing set
+  const [choice, setChoice] = useState('');
+  const [newName, setNewName] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
   // Sync destination when modal mode changes on reopen
   React.useEffect(() => {
     if (isOpen) {
-      setDestination(mode === 'merge' && targetDeck ? 'merge' : 'new');
+      setChoice(activeBank);
+      setNewName('');
       setSummary(null);
       setError(null);
       setProgress(null);
@@ -66,14 +71,21 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     if (!files || files.length === 0) return;
     setError(null);
     setSummary(null);
+    const intoDeck = mode === 'merge' && targetDeck;
+    const bank = choice || newName.trim();
+    if (mode !== 'attach_images' && !intoDeck && !bank) {
+      setError('Name the new set first, then choose your file.');
+      return;
+    }
     try {
       const result =
         mode === 'attach_images' && targetDeck
           ? await attachImagesToDeck(targetDeck.id, files, setProgress)
-          : await importCompiledFiles(files, setProgress, {
-              mergeIntoDeckId:
-                destination === 'merge' && targetDeck ? targetDeck.id : undefined,
-            });
+          : await importCompiledFiles(
+              files,
+              setProgress,
+              intoDeck ? { mergeIntoDeckId: targetDeck.id } : { bank }
+            );
       setProgress(null);
       setSummary(result);
       onSuccess(result);
@@ -118,7 +130,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 ? 'Import Complete'
                 : mode === 'attach_images'
                   ? `Attach Images to ${targetDeck?.name ?? 'Deck'}`
-                  : destination === 'merge' && targetDeck
+                  : mode === 'merge' && targetDeck
                     ? `Add MCQs to ${targetDeck.name}`
                     : 'Load Compiled Bank'}
             </h2>
@@ -296,31 +308,44 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           </div>
         ) : (
           <>
-            {mode !== 'attach_images' && targetDeck && (
-              <div className="mt-4 grid grid-cols-2 rounded-[11px] bg-[#767680]/12 p-[3px] dark:bg-[#2C2C2E]">
-                <button
-                  type="button"
-                  onClick={() => setDestination('new')}
-                  className={`min-h-[38px] rounded-[8px] px-3 text-xs font-semibold transition-all ${
-                    destination === 'new'
-                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
-                      : 'text-[#636366] dark:text-[#AEAEB2]'
-                  }`}
-                >
-                  Create New Bank
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDestination('merge')}
-                  className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-[8px] px-3 text-xs font-semibold transition-all truncate ${
-                    destination === 'merge'
-                      ? 'bg-white text-[#1C1C1E] shadow-sm dark:bg-[#48484A] dark:text-white'
-                      : 'text-[#636366] dark:text-[#AEAEB2]'
-                  }`}
-                >
-                  <Layers className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">Merge Into Active</span>
-                </button>
+            {mode === 'bundle' && (
+              <div className="mt-4 space-y-2 text-sm text-[#1C1C1E] dark:text-[#F5F5F7]">
+                {banks.length > 0 && (
+                  <label className="block font-semibold">
+                    Load into
+                    <select
+                      value={choice}
+                      onChange={(e) => { setChoice(e.target.value); setError(null); }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl bg-white px-3 font-normal dark:bg-[#2C2C2E]"
+                    >
+                      <option value="">New set</option>
+                      {banks.map((b) => (
+                        <option key={b} value={b}>Add subjects to {b}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {!choice && (
+                  <label className="block font-semibold">
+                    Name this set
+                    <input
+                      value={newName}
+                      maxLength={40}
+                      placeholder="e.g. Ladder"
+                      onChange={(e) => { setNewName(e.target.value); setError(null); }}
+                      className="mt-1 min-h-[44px] w-full rounded-xl bg-white px-3 font-normal dark:bg-[#2C2C2E]"
+                    />
+                  </label>
+                )}
+                {droppedFiles && (
+                  <button
+                    type="button"
+                    onClick={() => handleFiles(droppedFiles)}
+                    className="min-h-[44px] w-full rounded-xl bg-[#007AFF] font-semibold text-white"
+                  >
+                    Load {droppedFiles.length === 1 ? droppedFiles[0].name : `${droppedFiles.length} dropped files`}
+                  </button>
+                )}
               </div>
             )}
 

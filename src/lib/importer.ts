@@ -8,6 +8,8 @@ import type {
   QuestionProgress,
 } from '../types';
 import {
+  listDecks,
+  bankOf,
   getBasename,
   getDeck,
   getDeckImageKeys,
@@ -766,10 +768,12 @@ function extractEntriesFromCandidates(candidates: JsonCandidate[]): {
   return { rawEntries, fileCounts, jsonFilesRead, jsonFilesSkipped, parseErrors };
 }
 
+type ImportOptions = { mergeIntoDeckId?: string; bank?: string };
+
 async function importOneBank(
   fileList: File[] | FileList,
   onProgress?: (p: ImportProgress) => void,
-  options?: { mergeIntoDeckId?: string }
+  options?: ImportOptions
 ): Promise<ImportResult> {
   const files = Array.from(fileList).filter((f) => !f.name.startsWith('.'));
   if (files.length === 0) {
@@ -878,18 +882,28 @@ async function importOneBank(
   const primaryName =
     zipFiles[0]?.name || jsonFiles[0]?.name || jsonCandidates[0]?.name || 'Question Bank';
 
+  const deckName = cleanDeckName(primaryName);
+  // Re-importing a subject into the same set adds to it (duplicates are skipped)
+  const sameSubject = options?.bank
+    ? (await listDecks()).find(
+        (d) => bankOf(d) === options.bank && d.name.toLowerCase() === deckName.toLowerCase()
+      )
+    : undefined;
+
   return finalizeImport({
-    deckName: cleanDeckName(primaryName),
+    deckName,
+    bank: options?.bank,
     sourceFileName: primaryName,
     jsonCandidates,
     images,
     onProgress,
-    mergeIntoDeckId: options?.mergeIntoDeckId,
+    mergeIntoDeckId: options?.mergeIntoDeckId ?? sameSubject?.id,
   });
 }
 
 async function finalizeImport({
   deckName,
+  bank,
   sourceFileName,
   jsonCandidates,
   images,
@@ -897,6 +911,7 @@ async function finalizeImport({
   mergeIntoDeckId,
 }: {
   deckName: string;
+  bank?: string;
   sourceFileName: string;
   jsonCandidates: JsonCandidate[];
   images: Array<{ path: string; blob: Blob; mimeType?: string }>;
@@ -1012,6 +1027,7 @@ async function finalizeImport({
     : {
         id: deckId,
         name: deckName,
+        bank,
         createdAt: now,
         updatedAt: now,
         questionCount: finalQuestions.length,
@@ -1077,7 +1093,7 @@ async function expandBundle(file: File, depth = 0): Promise<File[]> {
 export async function importCompiledFiles(
   fileList: File[] | FileList,
   onProgress?: (p: ImportProgress) => void,
-  options?: { mergeIntoDeckId?: string }
+  options?: ImportOptions
 ): Promise<ImportResult> {
   const files = Array.from(fileList).filter((f) => !f.name.startsWith('.'));
   const expanded: File[] = [];

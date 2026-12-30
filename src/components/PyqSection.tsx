@@ -9,7 +9,7 @@ const isPyq = (chapter: string) => /\bPYQs?(?![a-z])/i.test(chapter.trim());
 interface Props {
   decks: DeckMeta[];
   onStart: (deckId: string, keys: string[], title: string) => void;
-  onImportSeparate: () => void;
+  onImport: () => void;
 }
 
 function shuffle<T>(items: T[]): T[] {
@@ -21,7 +21,7 @@ function shuffle<T>(items: T[]): T[] {
   return a;
 }
 
-export const PyqSection: React.FC<Props> = ({ decks, onStart, onImportSeparate }) => {
+export const PyqSection: React.FC<Props> = ({ decks, onStart, onImport }) => {
   const [busy, setBusy] = useState<string | null>(null);
   if (decks.length === 0) return null;
 
@@ -83,14 +83,13 @@ export const PyqSection: React.FC<Props> = ({ decks, onStart, onImportSeparate }
 
   return (
     <section className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
-      <details open className="rounded-2xl bg-white p-4 text-[#1C1C1E] shadow-[var(--card-shadow)] dark:bg-[#1C1C1E] dark:text-[#F5F5F7]">
+      <details className="rounded-2xl bg-white p-4 text-[#1C1C1E] shadow-[var(--card-shadow)] dark:bg-[#1C1C1E] dark:text-[#F5F5F7]">
         <summary className="cursor-pointer text-base font-bold">Previous year questions</summary>
         <div className="mt-3 space-y-4">
-          {group('Master bank', rows.filter((r) => !r.deck.separate))}
-          {group('Added separately', rows.filter((r) => r.deck.separate))}
-          <button type="button" onClick={onImportSeparate}
+          {group('Subjects', rows)}
+          <button type="button" onClick={onImport}
             className="min-h-[44px] w-full rounded-xl border border-dashed border-[#007AFF] text-sm font-semibold text-[#007AFF]">
-            Import new ZIP separately
+            Import more questions
           </button>
         </div>
       </details>

@@ -16,7 +16,7 @@ export const StudyTools: React.FC<Props> = ({ decks, onMock }) => {
   const [msg, setMsg] = useState('');
   const [date, setDate] = useState(() => read<string>('meddeck-exam-date') ?? '');
   const [part2, setPart2] = useState(() => read<{ ids: string[]; keys: string[] }>('meddeck-mock-part2'));
-  const master = decks.filter((d) => !d.separate);
+  const master = decks;
   const last = read<Record<string, [number, number]>>('meddeck-mock-result');
   const total = master.reduce((t, d) => t + d.questionCount, 0);
   const days = date ? Math.ceil((new Date(date).getTime() - Date.now()) / 864e5) : 0;

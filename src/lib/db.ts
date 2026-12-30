@@ -122,6 +122,9 @@ export function getImageStem(rawPath: string): string {
 }
 
 
+export const DEFAULT_BANK = 'My bank';
+export const bankOf = (deck: DeckMeta): string => deck.bank || DEFAULT_BANK;
+
 export async function listDecks(): Promise<DeckMeta[]> {
   const db = await openDB();
   const tx = db.transaction('decks', 'readonly');
