@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
@@ -489,7 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* Confirmation Action Sheet */}
-      {confirmAction && activeDeck && (
+      {confirmAction && activeDeck && createPortal(
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center sm:p-4 animate-fade-in"
           onClick={() => setConfirmAction(null)}
@@ -516,8 +517,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={async () => {
                   const act = confirmAction;
                   setConfirmAction(null);
-                  if (act === 'reset') await onResetProgress(activeDeck.id);
-                  else await onDeleteDeck(activeDeck.id);
+                  try {
+                    if (act === 'reset') await onResetProgress(activeDeck.id);
+                    else await onDeleteDeck(activeDeck.id);
+                  } catch (err) {
+                    onToast(`Could not ${act === 'reset' ? 'reset' : 'delete'}: ${err instanceof Error ? err.message : 'unknown error'}`);
+                  }
                 }}
                 className="min-h-[46px] w-full rounded-xl bg-[#FF3B30] text-sm font-semibold text-white hover:bg-[#D93025] dark:bg-[#FF453A]"
               >
@@ -532,7 +537,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

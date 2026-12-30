@@ -25,6 +25,7 @@ import type {
 } from './types';
 import {
   bankOf,
+  renameBank,
   bulkUpdateQuestionSubsections,
   clearDeckProgress,
   deleteDeck,
@@ -314,8 +315,29 @@ export default function App() {
 
   const handleSwitchBank = async (bank: string) => {
     bankRef.current = bank;
+    setSetEdit(null);
     setSession(null);
     await refreshDecks(null);
+  };
+
+  const [setEdit, setSetEdit] = useState<{ name: string; confirmDelete: boolean } | null>(null);
+
+  const handleRenameBank = async () => {
+    const name = setEdit?.name.trim();
+    if (!name || name === activeBank) return setSetEdit(null);
+    if (banks.includes(name)) return showToast('A set with that name already exists.');
+    await renameBank(activeBank, name);
+    bankRef.current = name;
+    setSetEdit(null);
+    await refreshDecks(activeDeckId);
+  };
+
+  const handleDeleteBank = async () => {
+    for (const d of decks) await deleteDeck(d.id);
+    setSetEdit(null);
+    setSession(null);
+    await refreshDecks(null);
+    showToast('Set deleted.');
   };
 
   const handleRenameDeck = async (deckId: string, name: string, subject: string) => {
@@ -1616,6 +1638,32 @@ export default function App() {
                 {b}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setSetEdit(setEdit ? null : { name: activeBank, confirmDelete: false })}
+              className="min-h-[40px] shrink-0 px-3 text-sm font-semibold text-[#007AFF]"
+            >
+              {setEdit ? 'Close' : 'Manage set'}
+            </button>
+          </div>
+        )}
+        {tab !== 'home' && setEdit && (
+          <div className="mx-auto flex max-w-6xl flex-wrap gap-2 px-4 pt-2 text-sm sm:px-6">
+            <input
+              aria-label="Set name"
+              maxLength={40}
+              value={setEdit.name}
+              onChange={(e) => setSetEdit({ name: e.target.value, confirmDelete: false })}
+              className="min-h-[40px] flex-1 rounded-xl bg-[#767680]/15 px-3"
+            />
+            <button type="button" onClick={handleRenameBank} className="min-h-[40px] rounded-xl bg-[#007AFF] px-3 font-semibold text-white">Rename</button>
+            <button
+              type="button"
+              onClick={() => (setEdit.confirmDelete ? handleDeleteBank() : setSetEdit({ ...setEdit, confirmDelete: true }))}
+              className="min-h-[40px] rounded-xl px-3 font-semibold text-[#D93025]"
+            >
+              {setEdit.confirmDelete ? `Confirm: delete ${activeBank} and its progress` : 'Delete set'}
+            </button>
           </div>
         )}
         {tab === 'home' && (

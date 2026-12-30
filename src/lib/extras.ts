@@ -1,4 +1,4 @@
-import { getDeckExamHistory, getDeckProgress, listDecks, saveExamRecord, saveProgressBatch } from './db';
+import { getDeckExamHistory, getDeckProgress, listDecks, saveExamRecord, saveProgressBatch, bankOf } from './db';
 import type { ActiveSession } from '../types';
 
 const SESSION = 'meddeck-resume-session';
@@ -18,7 +18,7 @@ export const loadSession = (): ActiveSession | null => {
 
 export async function exportAll() {
   const decks = await Promise.all((await listDecks()).map(async (d) => ({
-    id: d.id, name: d.name,
+    id: d.id, name: d.name, bank: bankOf(d),
     progress: Array.from((await getDeckProgress(d.id)).values()),
     exams: await getDeckExamHistory(d.id),
   })));
@@ -39,7 +39,7 @@ export async function importAll(file: File): Promise<string[]> {
   const local = await listDecks();
   const missing: string[] = [];
   for (const d of data.decks) {
-    const to = local.find((x) => x.id === d.id) ?? local.find((x) => x.name === d.name);
+    const to = local.find((x) => x.id === d.id) ?? local.find((x) => x.name === d.name && (!d.bank || bankOf(x) === d.bank));
     if (!to) { missing.push(d.name); continue; }
     await saveProgressBatch(d.progress.map((p: any) => ({ ...p, deckId: to.id, key: `${to.id}::${p.questionId}` })));
     for (const e of d.exams) await saveExamRecord({ ...e, deckId: to.id });

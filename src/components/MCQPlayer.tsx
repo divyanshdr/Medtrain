@@ -190,6 +190,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
   const touchSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastSavedStudyKeyRef = useRef<string>('');
 
+  const [, setEditCount] = useState(0);
+  const questionSeconds = useRef<Record<number, number>>({});
   const qId = session.questionIds[session.currentIndex];
   const question = questionsById.get(qId);
   const progress = question ? progressMap.get(qId) : undefined;
@@ -274,6 +276,16 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
       breakdown,
     };
   };
+
+  const timing = !examSubmitted && !showSummary && !(question && (isExam ? false : progressMap.get(qId)?.selectedOption));
+  useEffect(() => {
+    if (!timing) return;
+    const idx = session.currentIndex;
+    const t = window.setInterval(() => {
+      questionSeconds.current[idx] = (questionSeconds.current[idx] ?? 0) + 1;
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [timing, session.currentIndex]);
 
   // The interval below outlives many renders, so it must call the latest submit logic.
   // Calling the first render's copy would save a timed-out exam with no answers.
@@ -971,6 +983,8 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
               )}
 
               <QuestionTools
+                canEdit={!isExam || examSubmitted}
+                onEdited={() => setEditCount((n) => n + 1)}
                 key={`${qId}-${session.currentIndex}`}
                 question={question}
                 answered={Boolean(selectedOption)}
@@ -1675,6 +1689,21 @@ export const MCQPlayer: React.FC<MCQPlayerProps> = ({
                 <p className="text-[11px] text-[#636366] dark:text-[#AEAEB2]">Missed</p>
               </div>
             </div>
+
+            {isExam && (
+              <p className="mt-3 text-center text-xs text-[#636366] dark:text-[#AEAEB2]">
+                With negative marking (+4 / −1): {summaryStats.correct * 4 - (summaryStats.answered - summaryStats.correct)} of {summaryStats.total * 4}
+              </p>
+            )}
+            {Object.keys(questionSeconds.current).length > 0 && (
+              <p className="mt-2 text-center text-xs text-[#636366] dark:text-[#AEAEB2]">
+                Slowest: {Object.entries(questionSeconds.current)
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 3)
+                  .map(([i, sec]) => `Q${Number(i) + 1} (${sec}s)`)
+                  .join(', ')}
+              </p>
+            )}
 
             {/* Chapter / Subsection Breakdown */}
             {summaryStats.breakdown.length > 0 && (

@@ -316,6 +316,21 @@ export async function bulkUpdateQuestionSubsections(
 }
 
 
+export async function updateQuestion(key: string, patch: Partial<Question>): Promise<void> {
+  const db = await openDB();
+  const tx = db.transaction('questions', 'readwrite');
+  const store = tx.objectStore('questions');
+  const existing = await reqToPromise<StoredQuestion | undefined>(store.get(key));
+  if (existing) store.put({ ...existing, ...patch });
+  await txDone(tx);
+}
+
+export async function renameBank(from: string, to: string): Promise<void> {
+  for (const d of await listDecks()) {
+    if (bankOf(d) === from) await saveDeckMeta({ ...d, bank: to });
+  }
+}
+
 export async function getDeckImageKeys(deckId: string): Promise<Set<string>> {
   const db = await openDB();
   const tx = db.transaction('images', 'readonly');
@@ -416,19 +431,21 @@ export async function clearDeckProgress(deckId: string): Promise<void> {
 
 export async function deleteDeck(deckId: string): Promise<void> {
   const db = await openDB();
-  const storeNames = ['questions', 'images', 'progress', 'examHistory'] as const;
-  for (const sName of storeNames) {
-    if (!db.objectStoreNames.contains(sName)) continue;
-    const tx = db.transaction(sName, 'readwrite');
-    const idx = tx.objectStore(sName).index('byDeck');
-    const keys = await reqToPromise<IDBValidKey[]>(idx.getAllKeys(deckId));
-    const store = tx.objectStore(sName);
-    for (const k of keys) store.delete(k);
-    await txDone(tx);
-  }
-  const tx = db.transaction('decks', 'readwrite');
+  // One transaction with no awaits inside: either everything goes or nothing does
+  const tx = db.transaction(['decks', 'questions', 'images', 'progress', 'examHistory'], 'readwrite');
+  const done = txDone(tx);
+  const ownKeys = IDBKeyRange.bound(`${deckId}::`, `${deckId}::\uffff`);
+  for (const name of ['questions', 'images', 'progress']) tx.objectStore(name).delete(ownKeys);
+  const history = tx.objectStore('examHistory');
+  const cursorReq = history.index('byDeck').openKeyCursor(IDBKeyRange.only(deckId));
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    history.delete(cursor.primaryKey);
+    cursor.continue();
+  };
   tx.objectStore('decks').delete(deckId);
-  await txDone(tx);
+  await done;
 }
 
 export async function getStorageEstimate(): Promise<{ usageBytes: number; quotaBytes: number } | null> {
